@@ -3,6 +3,7 @@ import {
   HISTORY_DETAIL_REQUEST_TIMEOUT_MS,
   HistoryDetailRequestCoordinator,
   HistoryRequestCoordinator,
+  focusedHistorySyncReady,
   resolveHistoryCwdHint,
   type HistoryBrowseRequestContext,
   type HistoryDetailRequestContext,
@@ -14,6 +15,13 @@ import {
   historyImageAssetKey,
 } from "../src/history-image-assets.ts";
 import { PROTOCOL_VERSION, type History } from "../src/protocol.ts";
+
+assert.equal(focusedHistorySyncReady("connected", false), false,
+  "Relay connection alone cannot start history reads before Wrapper startup");
+assert.equal(focusedHistorySyncReady("connected", true), true,
+  "history sync starts after the Wrapper reports online");
+assert.equal(focusedHistorySyncReady("reconnecting", true), false,
+  "history sync also waits for the browser Relay connection");
 
 {
   const warm = new HistoryPagePrefetch();

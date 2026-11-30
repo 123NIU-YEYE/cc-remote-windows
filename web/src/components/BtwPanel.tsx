@@ -20,6 +20,7 @@ import { CommandSheet } from "./CommandSheet";
 import { Icon } from "../icons";
 import { SideChatIcon } from "./SideChatIcon";
 import { SpeedPicker } from "./SpeedPicker";
+import { OutputRate } from "./OutputRate";
 import { PanelTabs, type RightPanelView } from "./PanelTabs";
 import { NoticeStack } from "./NoticeStack";
 import type {
@@ -31,6 +32,7 @@ import type {
 import type { ComposerDraft, ComposerDraftStore } from "../composer-drafts";
 import { ImeSubmitGuard } from "../ime-submit";
 import {
+  canQueueSubmit,
   classifyBusySubmit,
   shouldQueueOnTab,
   isComposerBusy,
@@ -38,6 +40,8 @@ import {
   isSettlingStopDisabled,
   type SendMode,
 } from "../composer-submit";
+import { useHoldGesture, useSendHold } from "../touch-hold";
+import { SendHoldRing, SendHoldStatus } from "./SendHold";
 import { canEnqueueQuery, type QueueCapacity } from "../runtime-drain";
 import {
   effortNameForDisplay, modelsFor, parseSlash, type Catalog,
@@ -94,6 +98,7 @@ interface Props {
   focusRequested?: boolean;
   onFocusConsumed?: () => void;
   chatViewRef?: Ref<ChatViewHandle>;
+  collapseProcess?: boolean;
   active: RightPanelView;
   hasArtifact: boolean;
   artifactKind?: Artifact["kind"];
@@ -364,6 +369,7 @@ export function BtwPanel(props: Props) {
     if (visible && taRef.current) grow(taRef.current);
   }, [input, p.draftKey, lockReason, expanded, visible]);
 
+  // Returns true once the prompt was handed off, so a hold can confirm its queue.
   const submit = (value = taRef.current?.value ?? input, mode: SendMode = "steer") => {
     if (awaitingFirstChat || !p.sid || inputLockedRef.current) return;
     if (importingRef.current) { flash("请等待附件导入完成"); return; }
@@ -438,6 +444,7 @@ export function BtwPanel(props: Props) {
         if (p.onSteer(prompt, query.images, query.files)) {
           clearDraft();
           resetTaHeight();
+          return true;
         }
         return;
       }
@@ -456,12 +463,13 @@ export function BtwPanel(props: Props) {
       }
       clearDraft();
       resetTaHeight();
-      return;
+      return true;
     }
     if (!prompt && !hasAttachments) return;
     if (p.onSend(prompt, query.images, query.files)) {
       clearDraft();
       resetTaHeight();
+      return true;
     }
   };
   const requestButtonAction = () => {
@@ -488,12 +496,18 @@ export function BtwPanel(props: Props) {
   const effortName = effortNameForDisplay(p.rt?.effort);
   const stopping = runtimeBusy && !hasContent;
   const interruptSettling = isInterruptSettling(submitState);
-  const sendIcon = stopping ? "stop" : "send";
-  const sendClass = "btw-send"
-    + (stopping ? " interrupt" : "");
   const sendDisabled = attachmentsLocked || importing
     || (!runtimeBusy && !hasContent)
     || isSettlingStopDisabled(submitState, hasContent);
+  const touchHold = useHoldGesture();
+  const holdArmed = touchHold && !sendDisabled && canQueueSubmit(submitState, hasContent);
+  const sendHold = useSendHold(holdArmed,
+    () => submit(taRef.current?.value ?? input, "queue") === true, requestButtonAction);
+  const holdQueued = sendHold.phase === "queued";
+  const sendIcon = holdQueued ? "check" : stopping ? "stop" : "send";
+  const sendClass = "btw-send"
+    + (stopping && !holdQueued ? " interrupt" : "")
+    + (holdArmed ? " send-hold" : "");
 
   return (
     <PanelFrame className={"btw-panel" + (expanded ? " btw-expanded" : "")}
@@ -579,7 +593,7 @@ export function BtwPanel(props: Props) {
             // Warm syncs keep that same ChatView mounted on the prior complete
             // view, then swap its data once without a blank/loading frame.
             : <ChatView key={p.sid} ref={p.chatViewRef} sid={p.sid ?? null} turns={turns}
-                engine={p.engine}
+                engine={p.engine} collapseProcess={p.collapseProcess}
                 activeTurnId={activeTurnId}
                 onEdit={() => {}} onGetDiff={() => {}}
                 onOpenFile={p.onOpenFile}
@@ -632,7 +646,9 @@ export function BtwPanel(props: Props) {
           ? undefined : p.onReplyAsyncQuestion} />}
       <div className="btw-composer">
         {lockReason && <div className="btw-readonly-notice" role="status">{lockReason}</div>}
-        {notice && <div className="btw-composer-notice">{notice}</div>}
+        {sendHold.phase !== "idle"
+          ? <SendHoldStatus phase={sendHold.phase} className="btw-composer-notice" />
+          : notice && <div className="btw-composer-notice">{notice}</div>}
         {!!p.rt?.backgroundProcesses.length && (
           <div className="runbar show">
             <BackgroundTaskControl key={p.draftKey}
@@ -721,20 +737,27 @@ export function BtwPanel(props: Props) {
               }}
             />
             <button className={sendClass}
-              onPointerDown={() => {
+              onPointerDown={(event) => {
                 if (imeSubmitRef.current.shouldCommitBeforeButtonSubmit()) {
                   taRef.current?.blur();
                 }
+                sendHold.onPointerDown(event);
               }}
-              onClick={requestButtonAction}
+              onContextMenu={sendHold.onContextMenu}
+              onClick={() => { if (!sendHold.swallowClick()) requestButtonAction(); }}
               disabled={sendDisabled}
-              aria-label={interruptSettling && stopping
-                ? "正在停止" : stopping ? "停止" : "发送"}>
+              aria-label={holdQueued ? "已加入队列" : interruptSettling && stopping
+                ? "正在停止" : stopping ? "停止" : "发送"}
+              aria-description={holdArmed ? "长按加入队列" : undefined}>
               <Icon name={sendIcon} size={18} />
+              {sendHold.phase === "charging" && <SendHoldRing />}
             </button>
+            {holdArmed && <button type="button" className="visually-hidden" tabIndex={-1}
+              onClick={sendHold.queueNow}>加入队列</button>}
           </div>
         </div>
         <div className="btw-controls">
+          {p.engine === "claude" && <OutputRate turns={p.rt?.turns ?? []} readings={p.rt?.turnUsage} />}
           <span>BTW 设置{submitState === "running" && <span className="btw-queue-hint"> · Tab 排队</span>}</span>
           <button className="hint-ctl" onClick={() => { p.onRequestModels?.(); setSheetKind("models"); }}
             disabled={inputLocked || busy || !p.sid}>{model?.name

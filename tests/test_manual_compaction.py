@@ -78,11 +78,15 @@ def test_manual_claude_compact_commits_service_and_next_message_is_accepted(outc
                 if outcome == "success":
                     await worker.client.queue.put(boundary())
                 if outcome == "interrupted":
+                    interrupted = asyncio.Event()
+
                     async def interrupt():
                         worker.client.interrupts += 1
+                        interrupted.set()
 
                     worker.client.interrupt = interrupt
                     await machine._handle_interrupt(Interrupt(sid=SESSION_ID))
+                    await asyncio.wait_for(interrupted.wait(), 2)
                     assert worker.client.interrupts == 1
                     assert worker.turn is not None
                     assert not task.done()

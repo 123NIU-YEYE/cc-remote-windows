@@ -384,6 +384,11 @@ class WrapperConfig:
     # Seconds to wait for the terminal ResultMessage after interrupt() before
     # forcing an SDK reconnect (drain safety net).
     drain_timeout: float = field(default_factory=lambda: _float("DRAIN_TIMEOUT", 15.0))
+    # Bound the control RPC after an explicit stop. Turn draining continues
+    # independently and remains governed by ``drain_timeout``.
+    interrupt_rpc_timeout: float = field(
+        default_factory=lambda: _float("INTERRUPT_RPC_TIMEOUT", 5.0)
+    )
     # Code sessions prefer Codex's official shared app-server daemon so the
     # native TUI and Remote can attach to the same thread/control plane. Work
     # intentionally keeps its private stdio app-server for isolation.

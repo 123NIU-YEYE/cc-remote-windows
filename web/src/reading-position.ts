@@ -86,6 +86,31 @@ export function captureReadingPosition(viewport: HTMLElement, scope: string): Re
   };
 }
 
+/** Collapsing every process removes all of their bodies at once, so nothing
+ * inside one can anchor. Keep the first visible block outside them in place,
+ * preferring content over a process header. When only bodies are visible, the
+ * header of the one being read moves to the top of the viewport. */
+export function captureCollapseReadingPosition(viewport: HTMLElement, scope: string): ReadingPosition | null {
+  const top = viewport.getBoundingClientRect().top;
+  const bottom = top + viewport.clientHeight;
+  const surviving: ReadingBlock[] = [];
+  for (const node of viewport.querySelectorAll<HTMLElement>(READING_BLOCKS)) {
+    const rect = node.getBoundingClientRect();
+    if (rect.top >= bottom) break;
+    if (rect.height <= 0 || rect.bottom <= top || node.closest(".process-timeline")) continue;
+    surviving.push({ node, top: rect.top - top + viewport.scrollTop, answer: captureAnswerAnchor(node) });
+  }
+  const primary = surviving.find(block => !block.node.matches(".turn-process-head")) ?? surviving[0];
+  if (primary) {
+    return { scope, ...primary, fallbacks: surviving.filter(block => block !== primary), expandedProcesses: [] };
+  }
+  const head = [...viewport.querySelectorAll<HTMLElement>(".turn-process.open")].find(process => {
+    const rect = process.getBoundingClientRect();
+    return rect.top < bottom && rect.bottom > top;
+  })?.querySelector<HTMLElement>(".turn-process-head");
+  return head ? { scope, node: head, top: viewport.scrollTop, fallbacks: [], expandedProcesses: [] } : null;
+}
+
 /** Returns only layout displacement. Adding scrollTop cancels any wheel/key
  * movement since capture, so correcting this delta cannot undo that movement. */
 export function readingPositionDelta(

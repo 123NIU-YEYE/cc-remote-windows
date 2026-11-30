@@ -10,13 +10,16 @@ import { AppearancePalette } from "./AppearancePalette";
 import { AppearanceSessionLayout } from "./AppearanceSessionLayout";
 import "./ThemePicker.css";
 
-export default function ThemePicker({ engine, appearance, onClose, returnFocusRef, boldText, onBoldText }: {
+export default function ThemePicker({ engine, appearance, onClose, returnFocusRef, boldText, onBoldText,
+  collapseProcess, onCollapseProcess }: {
   engine: ThemeEngine;
   appearance: AppearanceController;
   onClose: () => void;
   returnFocusRef?: RefObject<HTMLElement | null>;
   boldText?: boolean;
   onBoldText?: (enabled: boolean) => void;
+  collapseProcess?: boolean;
+  onCollapseProcess?: (enabled: boolean) => void;
 }) {
   const { choice, mode, look, colors, sessionLayout, selectTheme, updateLook, replaceLook, selectSessionLayout } = appearance;
   const custom = isCustomPalette(engine, mode, look);
@@ -66,6 +69,12 @@ export default function ThemePicker({ engine, appearance, onClose, returnFocusRe
           <span><b>加粗字体</b><small>整页文字加粗，更易阅读</small></span>
           <span className="header-menu-switch" aria-hidden="true" />
         </button>
+        {onCollapseProcess && <button type="button" className="header-menu-item" role="switch"
+          aria-label="默认收起思考过程" aria-checked={!!collapseProcess}
+          onClick={() => onCollapseProcess(!collapseProcess)}>
+          <span><b>默认收起思考过程</b><small>每轮只显示一行进度，需要时再展开</small></span>
+          <span className="header-menu-switch" aria-hidden="true" />
+        </button>}
       </section>}
     </div>
     <footer className="theme-picker-footer">

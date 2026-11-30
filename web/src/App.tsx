@@ -201,6 +201,7 @@ import {
 import {
   HistoryRequestCoordinator,
   HistoryDetailRequestCoordinator,
+  focusedHistorySyncReady,
   resolveHistoryCwdHint,
   type CancelledHistoryBrowseRequest,
   type HistoryBrowseRequestContext,
@@ -298,6 +299,7 @@ import type { AgentDetailSelection } from "./components/AgentDetailController";
 import type { RightPanelView } from "./components/PanelTabs";
 import { useTheme } from "./use-theme";
 import { useBoldText } from "./use-bold-text";
+import { useCollapseProcess } from "./use-collapse-process";
 
 const HeaderMenu = lazy(() => import("./components/HeaderMenu").then(
   ({ HeaderMenu: Menu }) => ({ default: Menu }),
@@ -388,6 +390,7 @@ export default function App() {
   const appearance = useTheme(engine);
   const { mode: theme, selectTheme } = appearance;
   const { boldText, setBoldText } = useBoldText();
+  const { collapseProcess, setCollapseProcess } = useCollapseProcess();
   const [space, setSpace] = useState<Space>(initialSpacesRef.current[initialEngineRef.current]);
   const spacesByEngineRef = useRef<Record<Engine, Space>>(initialSpacesRef.current);
   const [authed, setAuthed] = useState(false);
@@ -4530,7 +4533,7 @@ export default function App() {
     let cancelled = false;
     let requestFrame: number | null = null;
     const cacheEpoch = historyCacheEpochRef.current.get(sid) ?? 0;
-    if (state.connState === "connected") {
+    if (focusedHistorySyncReady(state.connState, state.wrapperOnline)) {
       requestFrame = window.requestAnimationFrame(() => {
         requestFrame = null;
         if (!cancelled) {
@@ -4566,7 +4569,8 @@ export default function App() {
       window.clearTimeout(t);
       if (requestFrame != null) window.cancelAnimationFrame(requestFrame);
     };
-  }, [machineId, ownsDeviceState, focusedSid, requestHistory, state.connState]);
+  }, [machineId, ownsDeviceState, focusedSid, requestHistory,
+    state.connState, state.wrapperOnline]);
 
   // An unfocused "/" focuses the composer; a second press types normally.
   // Cmd/Ctrl+B => toggle sidebar; Cmd/Ctrl+Shift+B => open latest turn's diff.
@@ -6390,6 +6394,7 @@ export default function App() {
             engine={engine}
             appearance={appearance}
             boldText={boldText} onBoldText={setBoldText}
+            collapseProcess={collapseProcess} onCollapseProcess={setCollapseProcess}
             onOpenUpdates={() => setAppUpdateOpen(true)} currentVersion={WEB_BUILD.version}
             updateAvailable={!!webUpdate.id || newerVersion(appUpdates.data?.latest?.version, appUpdates.data?.current)
               || newerVersion(serverUpdates.data?.latest?.version, serverUpdates.data?.current)}
@@ -6504,7 +6509,7 @@ export default function App() {
             <Suspense fallback={<div className="thread" />}><ChatView key={`${activeScopeKey}\u0000${focusedSid ?? ""}`}
               {...chatReadingMemory}
               sid={focusedSid} turns={historyView.turns}
-              voiceSpeech={voiceConfig?.speech}
+              voiceSpeech={voiceConfig?.speech} collapseProcess={collapseProcess}
               dshApi={focusedEngine === "dsh" ? dshApi : undefined}
               onDshPlugin={focusedEngine === "dsh" && focusedSid ? name => setDshPanel({ sid: focusedSid, scope: activeScopeKey, selection: { kind: "bundles", query: name } }) : undefined}
               sessionLink={(nativeId) => {
@@ -6770,6 +6775,9 @@ export default function App() {
           webSearch={rt.webSearch}
           collaborationMode={rt.collaborationMode}
           serviceTier={rt.serviceTier}
+          turns={rt.turns}
+          turnUsage={rt.turnUsage}
+          settingsLoading={rt.loading}
           control={rt.control}
           external={rt.external}
           takeoverPending={rt.takeoverPending}
@@ -7000,7 +7008,7 @@ export default function App() {
           }}>
         {btwRendered ? (<Suspense fallback={null}>
             <BtwPanel sid={activeBtwSid ?? undefined} rt={activeBtwSid ? state.runtimes[activeBtwSid] : undefined}
-            engine={activeBtw?.engine ?? focusedEngine} opening={btwOpening}
+            engine={activeBtw?.engine ?? focusedEngine} opening={btwOpening} collapseProcess={collapseProcess}
             questionErrorRevision={`${state.connState}:${state.wrapperOnline}:${state.bannerRevision}`}
             focusRequested={btwFocusScope === btwScope}
             onFocusConsumed={consumeBtwFocus}

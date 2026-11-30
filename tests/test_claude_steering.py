@@ -235,6 +235,7 @@ async def test_native_continuation_without_replayed_user_is_visible_and_interact
             else:
                 if finish == "stop":
                     await machine._handle_interrupt(SimpleNamespace(sid=ctx.key))
+                    await until(lambda: native.interrupts == 1)
                     assert native.interrupts == 1
                 if finish == "absorbed_result":
                     # The originating internal prompt was not replayed. Other

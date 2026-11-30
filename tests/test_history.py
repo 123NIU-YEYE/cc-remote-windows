@@ -2001,7 +2001,7 @@ def test_requested_codex_summary_uses_official_turns_without_rollout_parse(
         assert history.turns[0].clientMsgId == "client-1"
         assert history.turns[0].forkPointId == "native-1"
         assert history.has_more is True
-        assert all(row["type"] in {"model", "effort"}
+        assert all(row["type"] in mm._HISTORY_CONTROL_KINDS
                    for row in history.events)
 
     asyncio.run(run())

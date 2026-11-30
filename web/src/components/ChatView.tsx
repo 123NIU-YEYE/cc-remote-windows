@@ -99,7 +99,7 @@ import {
 } from "../history-requests";
 import { mergeDetailWithLiveTail } from "../history-merge";
 import { presentAsyncQuestionReplies } from "../async-question-presentation";
-import { bookmarkedReadingNode, captureReadingBookmark, captureReadingPosition, readingPositionDelta, type ReadingPosition } from "../reading-position";
+import { bookmarkedReadingNode, captureCollapseReadingPosition, captureReadingBookmark, captureReadingPosition, readingPositionDelta, type ReadingPosition } from "../reading-position";
 import type { ChatReadingState } from "../chat-reading-memory";
 import type { DshApiClient } from "../dsh-api";
 import { DshRecommendation } from "./DshRecommendations";
@@ -350,7 +350,7 @@ export function ChatView({ ref, sid, turns: incomingTurns, engine = "claude", lo
   activeTurnId = null,
   ambiguousActiveTurnIds = [],
   initialReadingState, onReadingStateSave,
-  surface = "code", voiceSpeech }: {
+  surface = "code", voiceSpeech, collapseProcess = false }: {
   ref?: Ref<ChatViewHandle>;
   sessionLink?: SessionMessageNavigation["sessionLink"];
   onOpenSession?: (nativeId: string) => void;
@@ -359,6 +359,8 @@ export function ChatView({ ref, sid, turns: incomingTurns, engine = "claude", lo
   sid: string | null;
   turns: Turn[];
   voiceSpeech?: boolean;
+  /** Process timelines and thinking start collapsed to one progress line. */
+  collapseProcess?: boolean;
   initialReadingState?: ChatReadingState;
   onReadingStateSave?: (position: ChatReadingState | null) => void;
   surface?: Space;
@@ -664,8 +666,20 @@ export function ChatView({ ref, sid, turns: incomingTurns, engine = "claude", lo
   const [processDisclosureOpen, setProcessDisclosureOpen] = useState<
     Record<string, boolean>
   >({});
-  const processDisclosure = (key: string) => processDisclosureOpen[key]
-    ?? initialReadingState?.disclosures[key.slice(scrollScope.length + 1)];
+  // "Collapse all" closes every process disclosure of the turns shown at that
+  // moment, overriding defaults and restored choices. Later toggles still win,
+  // and turns that arrive afterwards keep their defaults.
+  const [collapsedProcessTurns, setCollapsedProcessTurns] = useState<{
+    scope: string;
+    turns: ReadonlySet<string>;
+  } | null>(null);
+  const processCollapsed = (localKey: string) => collapsedProcessTurns?.scope === scrollScope
+    && collapsedProcessTurns.turns.has(localKey.split("\u0000", 1)[0]);
+  const processDisclosure = (key: string) => {
+    const localKey = key.slice(scrollScope.length + 1);
+    return processDisclosureOpen[key]
+      ?? (processCollapsed(localKey) ? false : initialReadingState?.disclosures[localKey]);
+  };
   const rememberProcessDisclosure = useCallback((key: string, open: boolean) => {
     setProcessDisclosureOpen((current) => {
       const next = { ...current, [key]: open };
@@ -958,6 +972,9 @@ export function ChatView({ ref, sid, turns: incomingTurns, engine = "claude", lo
       if (turn) sizes[turn.id] = item.size;
     }
     const disclosures = { ...initialReadingState?.disclosures };
+    for (const key of Object.keys(disclosures)) {
+      if (processCollapsed(key)) disclosures[key] = false;
+    }
     for (const [key, value] of Object.entries(processDisclosureOpen)) {
       if (key.startsWith(`${scrollScope}\u0000`)) disclosures[key.slice(scrollScope.length + 1)] = value;
     }
@@ -1077,6 +1094,18 @@ export function ChatView({ ref, sid, turns: incomingTurns, engine = "claude", lo
     syncScrollState(controller.recordProgrammaticScroll(readScrollMetrics(el)));
   }, [syncScrollState, virtualizer]);
 
+  const [processExpanded, setProcessExpanded] = useState(false);
+  const processExpandedRef = useRef(false);
+  const syncProcessExpanded = useCallback(() => {
+    const expanded = !!contentSizerRef.current?.querySelector(
+      ".turn-process.open > .process-timeline");
+    // Live output resizes every frame; an unchanged value must not schedule
+    // another render of this whole view.
+    if (expanded === processExpandedRef.current) return;
+    processExpandedRef.current = expanded;
+    setProcessExpanded(expanded);
+  }, []);
+
   const maintainFollowedLiveTail = useCallback(() => {
     const el = scrollRef.current;
     if (!el || !canFollowLiveTail()) return;
@@ -1109,6 +1138,8 @@ export function ChatView({ ref, sid, turns: incomingTurns, engine = "claude", lo
     const content = contentSizerRef.current;
     if (!content || typeof ResizeObserver === "undefined") return;
     const followMeasuredTail = () => {
+      // Opening or closing a process mounts or removes its body.
+      syncProcessExpanded();
       if (!visibleRef.current) return;
       // TanStack updates the in-flow leading spacer from ResizeObserver
       // measurements. Correct the retained reading row in this same
@@ -1164,7 +1195,7 @@ export function ChatView({ ref, sid, turns: incomingTurns, engine = "claude", lo
     };
   }, [
     hasOpenTail, maintainFollowedLiveTail, observeScrollLayout,
-    restoreRetainedMeasurementBoundary, scrollScope, virtualizer,
+    restoreRetainedMeasurementBoundary, scrollScope, syncProcessExpanded, virtualizer,
   ]);
 
   const pauseOutputFollow = useCallback(() => {
@@ -2628,6 +2659,36 @@ export function ChatView({ ref, sid, turns: incomingTurns, engine = "claude", lo
   }, [disposeDetailResources, endProcessInteraction]);
   cancelDetailAnchorFnRef.current = releaseDetailAnchor;
 
+  const collapseAllProcesses = () => {
+    // A pending detail transaction owns the viewport; collapsing supersedes it.
+    releaseDetailAnchor();
+    const el = scrollRef.current;
+    if (el && !controllerRef.current?.isFollowing()) {
+      readingPositionRef.current = captureCollapseReadingPosition(el, scrollScope);
+    }
+    const prefix = `${scrollScope}\u0000`;
+    const collapsed = new Set(turns.map((t) =>
+      `turn:${t.clientMsgId ?? t.historyTurnId ?? t.id}`));
+    for (const key of [
+      ...Object.keys(processDisclosureOpen).flatMap((key) =>
+        key.startsWith(prefix) ? [key.slice(prefix.length)] : []),
+      ...Object.keys(initialReadingState?.disclosures ?? {}),
+    ]) {
+      if (key.startsWith("turn:")) collapsed.add(key.split("\u0000", 1)[0]);
+    }
+    setProcessDisclosureOpen((current) => Object.fromEntries(Object.entries(current)
+      .filter(([key]) => !key.startsWith(`${prefix}turn:`))));
+    setCollapsedProcessTurns({ scope: scrollScope, turns: collapsed });
+  };
+  // Turning the preference on also collapses what is already open.
+  const collapseAllRef = useRef(collapseAllProcesses);
+  collapseAllRef.current = collapseAllProcesses;
+  const collapseProcessRef = useRef(collapseProcess);
+  useEffect(() => {
+    if (collapseProcess && !collapseProcessRef.current) collapseAllRef.current();
+    collapseProcessRef.current = collapseProcess;
+  }, [collapseProcess]);
+
   const scheduleDetailCorrection = useCallback((
     transaction: DetailAnchorTransaction,
   ): void => {
@@ -3206,6 +3267,7 @@ export function ChatView({ ref, sid, turns: incomingTurns, engine = "claude", lo
                   alt: "查看过的图片",
                 })}
                 onOpenAgent={onOpenAgent}
+                collapseByDefault={collapseProcess}
                 onInteractionStart={beginProcessInteraction}
                 onInteractionEnd={endProcessInteraction}
                 openOverride={
@@ -3456,6 +3518,14 @@ export function ChatView({ ref, sid, turns: incomingTurns, engine = "claude", lo
               <Icon name="chev" size={20} />
             </button>
           </div>
+        )}
+        {processExpanded && (
+          <button type="button" className="collapse-process-btn"
+            onClick={collapseAllProcesses} aria-label="收起全部思考过程"
+            title="收起全部思考过程">
+            <Icon name="collapse" size={15} />
+            <span>收起思考</span>
+          </button>
         )}
       </div>
       {visible && zoom && <ChatImageLightbox key={sid ?? ""} selection={zoom}

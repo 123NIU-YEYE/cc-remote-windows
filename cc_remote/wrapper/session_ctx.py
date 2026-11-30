@@ -153,6 +153,10 @@ class SessionContext:
     # control selection to an older completed transcript row.
     claude_native_controls_dirty: bool = False
     turn_task: Optional[asyncio.Task] = None
+    # Explicit Stop is acknowledged as soon as its state transition is
+    # published. Native control I/O then runs independently so a slow RPC does
+    # not hold the command intake lane or make repeated clicks queue behind it.
+    interrupt_request_task: Optional[asyncio.Task] = None
     # Code attachment files owned by the current runner's finally block cannot
     # outlive a Wrapper replacement, even when its model server can.
     transient_turn_attachment_dir: Optional[str] = None

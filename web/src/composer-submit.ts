@@ -2,6 +2,12 @@ import type { State } from "./protocol";
 
 export type SendMode = "steer" | "queue";
 
+/** Only a running task with a draft can enqueue. Settling states replace the
+ * pending follow-up instead, so they never offer the queue. */
+export function canQueueSubmit(state: State, hasPayload: boolean): boolean {
+  return state === "running" && hasPayload;
+}
+
 /** Only a plain Tab with a draft in a running task can enqueue. Callers give
  * completion menus and IME composition priority over this shortcut. */
 export function shouldQueueOnTab(
@@ -18,7 +24,7 @@ export function shouldQueueOnTab(
 ): boolean {
   return event.key === "Tab" && !event.shiftKey && !event.ctrlKey
     && !event.altKey && !event.metaKey && !event.repeat
-    && state === "running" && hasPayload;
+    && canQueueSubmit(state, hasPayload);
 }
 
 export type BusySubmitAction =

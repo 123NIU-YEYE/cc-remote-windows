@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import captureWorklet from "./voice-capture.worklet.js?url&no-inline";
+import { playHoldHaptic } from "./touch-hold";
 
 const HOLD_MS = 220;
 const MAX_BUFFERED_AUDIO = 240000;
@@ -18,12 +19,6 @@ const UPDATE_SESSION = JSON.stringify({
 
 export type VoiceInputStage = "idle" | "starting" | "recording" | "finishing";
 export type VoiceInputGesture = "hold" | "toggle";
-
-declare global {
-  interface Window {
-    ccRemoteHarmonyRecordingHaptic?: () => void;
-  }
-}
 
 type Recording = {
   scope: string;
@@ -50,13 +45,6 @@ function candidateError(error: unknown) {
   if (error instanceof DOMException && error.name === "NotAllowedError") return "请允许麦克风访问后再试。";
   if (error instanceof DOMException && error.name === "NotFoundError") return "找不到可用的麦克风。";
   return "实时转写暂不可用。";
-}
-
-function playRecordingHaptic() {
-  try {
-    if (window.ccRemoteHarmonyRecordingHaptic) window.ccRemoteHarmonyRecordingHaptic();
-    else navigator.vibrate?.(25);
-  } catch { /* Feedback is optional on browsers and devices without vibration. */ }
 }
 
 export function useVoiceInput(
@@ -196,7 +184,7 @@ export function useVoiceInput(
             if (!captured && !recording.released) {
               captured = true;
               setStage("recording");
-              if (gesture === "hold") playRecordingHaptic();
+              if (gesture === "hold") playHoldHaptic();
             }
             if (recording.ready && socket.readyState === WebSocket.OPEN) {
               if (socket.bufferedAmount > MAX_BUFFERED_AUDIO) { unavailable(); return; }

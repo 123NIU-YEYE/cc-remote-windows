@@ -636,6 +636,44 @@ test("bold text preserves hierarchy and drafts across engines, themes and reload
   await expect(page.locator("html")).toHaveAttribute("data-bold-text", "false");
 });
 
+test("collapse process preference persists, syncs between tabs and closes open processes", async ({ page }) => {
+  // Two tabs and two reloads exceed the default budget on a cold dev server.
+  test.slow();
+  await page.goto(url);
+  const head = page.locator(".turn-process-head");
+  await head.click();
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+  const other = await page.context().newPage();
+  await other.goto(url);
+  // WebKit runs no animation frames in a background tab, so act only in the front one.
+  await other.bringToFront();
+  const otherHead = other.locator(".turn-process-head");
+  await otherHead.click();
+  await expect(otherHead).toHaveAttribute("aria-expanded", "true");
+  await page.bringToFront();
+  await openPicker(page);
+  const toggle = page.getByRole("switch", { name: "默认收起思考过程", exact: true });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await page.keyboard.press("Escape");
+  // Enabling also closes what is already open in every tab.
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await other.bringToFront();
+  await expect(otherHead).toHaveAttribute("aria-expanded", "false");
+  await openPicker(other);
+  await expect(other.getByRole("switch", { name: "默认收起思考过程", exact: true })).toBeChecked();
+  await other.close();
+  await page.bringToFront();
+  await page.reload();
+  await openPicker(page);
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await page.reload();
+  await openPicker(page);
+  await expect(toggle).not.toBeChecked();
+});
+
 test("bold text syncs between browser tabs and works without storage", async ({ page }) => {
   await page.goto(url);
   const other = await page.context().newPage();

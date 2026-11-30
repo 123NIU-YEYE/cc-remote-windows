@@ -717,7 +717,7 @@ export function ProcessTimeline({ blocks, done, active, outcome, problem, durati
   externalPlanItemId,
   sessionMessages, sessionLink, onOpenSession,
   openOverride, onOpenChange, itemOpen, onItemOpenChange,
-  onInteractionStart, onInteractionEnd, onOpenAgent }: {
+  onInteractionStart, onInteractionEnd, onOpenAgent, collapseByDefault = false }: {
   blocks: Block[];
   done: boolean;
   /** Whether this process shell describes the turn's active live phase. */
@@ -766,6 +766,8 @@ export function ProcessTimeline({ blocks, done, active, outcome, problem, durati
   onInteractionStart?: () => number;
   onInteractionEnd?: (token: number, followOutput?: boolean) => void;
   onOpenAgent?: (runId: string, title?: string) => void;
+  /** The reader prefers one progress line, even while the turn streams. */
+  collapseByDefault?: boolean;
 } & SessionMessageToolContext) {
   const retainedPlanBlock = useRef<ProcessBlock | null>(null);
   // Codex does not expose its private chain of thought in official clients.
@@ -811,7 +813,7 @@ export function ProcessTimeline({ blocks, done, active, outcome, problem, durati
     && (!!outcome || !hasActiveProcess(foregroundItems));
   const processSettled = !processActive;
   const terminalOutcome = processSettled && done ? outcome : undefined;
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(!terminalComplete);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(!terminalComplete && !collapseByDefault);
   const [autoCollapsed, setAutoCollapsed] = useState(false);
   const open = openOverride ?? uncontrolledOpen;
   const [localDetailError, setLocalDetailError] = useState<string | null>(null);
@@ -1023,7 +1025,7 @@ export function ProcessTimeline({ blocks, done, active, outcome, problem, durati
                 sessionLink={sessionLink} onOpenSession={onOpenSession} />
             : <TimelineItem key={row.block.kind === "text"
                 ? `text-${row.block.message_id}` : `process-${row.block.item_id}`}
-                block={row.block} expandThinking={engine === "claude"}
+                block={row.block} expandThinking={engine === "claude" && !collapseByDefault}
                 onOpenFile={onOpenFile}
                 imageAssets={imageAssets} onLoadImage={onLoadImage}
                 onAuthorizeImage={onAuthorizeImage}

@@ -1,22 +1,7 @@
-import { useRef, useSyncExternalStore } from "react";
+import { useRef } from "react";
 import { Icon } from "../icons";
+import { useHoldGesture } from "../touch-hold";
 import type { VoiceInputGesture, VoiceInputStage } from "../use-voice-input";
-
-const COARSE_POINTER = "(pointer: coarse)";
-
-function subscribeToPointer(callback: () => void) {
-  const query = window.matchMedia(COARSE_POINTER);
-  query.addEventListener("change", callback);
-  return () => query.removeEventListener("change", callback);
-}
-
-function useHoldGesture() {
-  return useSyncExternalStore(
-    subscribeToPointer,
-    () => navigator.userAgent.includes("cc-remote-harmony/") || window.matchMedia(COARSE_POINTER).matches,
-    () => false,
-  );
-}
 
 export function VoiceInputStatus({ stage }: { stage: VoiceInputStage }) {
   if (stage === "idle") return null;

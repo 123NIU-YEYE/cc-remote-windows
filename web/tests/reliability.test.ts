@@ -1,6 +1,7 @@
 import "./push-binding.test.ts";
 import "./session-messages.test.ts";
 import "./codex-empty-envelope.test.ts";
+import "./send-hold.test.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

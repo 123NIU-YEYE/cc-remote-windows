@@ -16,6 +16,8 @@ interface Props {
   appearance: AppearanceController;
   boldText: boolean;
   onBoldText: (enabled: boolean) => void;
+  collapseProcess?: boolean;
+  onCollapseProcess?: (enabled: boolean) => void;
   onOpenUpdates?: () => void;
   updateAvailable?: boolean;
   currentVersion?: string;
@@ -51,6 +53,8 @@ export function HeaderMenu({
   appearance,
   boldText,
   onBoldText,
+  collapseProcess,
+  onCollapseProcess,
   onOpenUpdates,
   updateAvailable = false,
   currentVersion,
@@ -315,6 +319,7 @@ export function HeaderMenu({
       {themeOpen && <Suspense fallback={null}>
         <ThemePicker key={engine} engine={engine} appearance={appearance}
           boldText={boldText} onBoldText={onBoldText}
+          collapseProcess={collapseProcess} onCollapseProcess={onCollapseProcess}
           onClose={() => setThemeOpen(false)} returnFocusRef={triggerRef} />
       </Suspense>}
     </>

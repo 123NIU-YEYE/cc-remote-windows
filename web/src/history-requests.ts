@@ -12,6 +12,13 @@ export interface HistoryRequestKey {
   browse?: HistoryBrowseRequestContext;
 }
 
+export function focusedHistorySyncReady(
+  connectionState: string,
+  wrapperOnline: boolean,
+): boolean {
+  return connectionState === "connected" && wrapperOnline;
+}
+
 /** Request-time authority for one display-only deep-history waiter.
  *
  * This metadata is deliberately local: protocol v21 already identifies the

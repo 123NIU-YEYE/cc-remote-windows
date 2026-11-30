@@ -55,6 +55,15 @@ def test_slow_session_does_not_block_another_sessions_query_stop_or_ping(
             stopped.set()
 
         b.sdk = SimpleNamespace(interrupt=native_interrupt)
+        pong = asyncio.Event()
+        send = transport.send
+
+        async def observe(frame):
+            await send(frame)
+            if frame.type == "pong" and frame.n == 7:
+                pong.set()
+
+        monkeypatch.setattr(transport, "send", observe)
         monkeypatch.setattr(machine, "_handle_query", query)
         if slow_command.type != "query":
             monkeypatch.setattr(machine, f"_handle_{slow_command.type}", slow)
@@ -64,7 +73,7 @@ def test_slow_session_does_not_block_another_sessions_query_stop_or_ping(
             await machine._dispatch_incoming_command(_query())
             await machine._dispatch_incoming_command(Interrupt(sid="b"))
             await machine._dispatch_incoming_command(Ping(n=7))
-            await asyncio.wait_for(stopped.wait(), 1)
+            await asyncio.wait_for(asyncio.gather(stopped.wait(), pong.wait()), 1)
             assert calls == ["query", "interrupt"]
             assert not release.is_set()
             assert any(frame.type == "pong" and frame.n == 7
@@ -108,6 +117,15 @@ def test_cli_preflight_does_not_block_another_sessions_stop_or_heartbeat(
             stopped.set()
 
         b.sdk = SimpleNamespace(interrupt=native_interrupt)
+        pong = asyncio.Event()
+        send = transport.send
+
+        async def observe(frame):
+            await send(frame)
+            if frame.type == "pong" and frame.n == 8:
+                pong.set()
+
+        monkeypatch.setattr(transport, "send", observe)
         monkeypatch.setattr(SdkHandle, "preflight", preflight)
         try:
             await machine._dispatch_incoming_command(command)
@@ -115,7 +133,7 @@ def test_cli_preflight_does_not_block_another_sessions_stop_or_heartbeat(
             assert not finished.is_set(), "CLI preflight blocked the event loop"
             await machine._dispatch_incoming_command(Interrupt(sid="b"))
             await machine._dispatch_incoming_command(Ping(n=8))
-            await asyncio.wait_for(stopped.wait(), 1)
+            await asyncio.wait_for(asyncio.gather(stopped.wait(), pong.wait()), 1)
             assert not finished.is_set()
             assert any(frame.type == "pong" and frame.n == 8
                        for frame in transport.sent)

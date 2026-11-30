@@ -892,6 +892,7 @@ function CodexLiveBurstFixture() {
   const composerPaste = params.has("composer-paste");
   const stagedLive = params.has("staged-live");
   const mixedTools = params.has("mixed-tools");
+  const collapseProcess = params.has("collapse-process");
   const [lastComposerPrompt, setLastComposerPrompt] = useState<string | null>(null);
   const [lastComposerImageCount, setLastComposerImageCount] = useState(0);
   const [composerDraft, setComposerDraft] = useState("a");
@@ -1108,7 +1109,7 @@ function CodexLiveBurstFixture() {
       <ChatView sid={CODEX_BURST_SID} turns={runtime.turns}
         activeTurnId={runtime.activeTurnId}
         engine="codex" historyRevision="codex-burst-r1"
-        historyScopeKey="fixture-codex-burst"
+        historyScopeKey="fixture-codex-burst" collapseProcess={collapseProcess}
         onEdit={() => {}} onGetDiff={() => {}} />
       {composerLive && (
         <div data-testid="live-composer-shell">

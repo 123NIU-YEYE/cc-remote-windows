@@ -4919,8 +4919,8 @@ function reduceEvent(
         && !base.external
         && (!racedLiveEvent || (e.live_seq != null
           && base.lastLifecycleSeq <= e.live_seq));
-      const hadModel = e.events.some((ev) => (ev as { type?: string }).type === "model");
-      const hadEffort = e.events.some((ev) => (ev as { type?: string }).type === "effort");
+      const hasControl = (type: string) => !racedLiveEvent
+        && e.events.some((ev) => (ev as { type?: string }).type === type);
       const nextHistoryGeneration = acceptsControlState
         ? (e.generation ?? base.historyGeneration)
         : base.historyGeneration;
@@ -5072,10 +5072,18 @@ function reduceEvent(
             // model/effort even though its narrative rows are still useful.
             // Keep the live app-server/TUI setting whenever the sequence
             // watermark proves that the History build lost that race.
-            model: acceptsControlState && !racedLiveEvent && hadModel
+            model: hasControl("model")
               ? built.model : base.model,
-            effort: acceptsControlState && !racedLiveEvent && hadEffort
+            effort: hasControl("effort")
               ? built.effort : base.effort,
+            fast: hasControl("fast") ? built.fast : base.fast,
+            serviceTier: hasControl("fast") ? built.serviceTier : base.serviceTier,
+            perm: hasControl("perm") ? built.perm : base.perm,
+            permissionProfile: hasControl("permission_profile")
+              ? built.permissionProfile : base.permissionProfile,
+            webSearch: hasControl("web_search") ? built.webSearch : base.webSearch,
+            collaborationMode: hasControl("collaboration_mode")
+              ? built.collaborationMode : base.collaborationMode,
             // The display-only browse window can evict from the opposite edge,
             // so a newest-biased runtime trim is now a valid older-page cursor
             // instead of a terminal pagination boundary.

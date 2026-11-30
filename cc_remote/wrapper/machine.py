@@ -1466,6 +1466,12 @@ def _history_control_rows(
     return rows
 
 
+_HISTORY_CONTROL_KINDS = (
+    "model", "effort", "fast", "perm", "permission_profile",
+    "web_search", "collaboration_mode",
+)
+
+
 def _replace_history_control_rows(
     rows: list[dict] | tuple[dict, ...],
     controls: list[dict],
@@ -1479,14 +1485,14 @@ def _replace_history_control_rows(
     selected = {
         row.get("type"): dict(row)
         for row in rows
-        if row.get("type") in {"model", "effort"}
+        if row.get("type") in _HISTORY_CONTROL_KINDS
     }
     selected.update({row.get("type"): dict(row) for row in controls})
     return [
-        *(selected[kind] for kind in ("model", "effort")
+        *(selected[kind] for kind in _HISTORY_CONTROL_KINDS
           if kind in selected),
         *(dict(row) for row in rows
-          if row.get("type") not in {"model", "effort"}),
+          if row.get("type") not in _HISTORY_CONTROL_KINDS),
     ]
 
 
@@ -2515,6 +2521,7 @@ class WrapperMachine:
         # Catalog reads must never hold the serial command lane: a cold Codex
         # app-server startup can take tens of seconds on a very large store.
         self._session_list_command_tasks: set[asyncio.Task] = set()
+        self._interrupt_command_tasks: set[asyncio.Task] = set()
         # Transcript/rollout parsing is read-only but can still take seconds for
         # a large session. Keep it off the serial query/interrupt lane and
         # coalesce reliable reconnect retries by their stable command id.
@@ -9775,6 +9782,12 @@ class WrapperMachine:
             if list_tasks:
                 await asyncio.gather(*list_tasks, return_exceptions=True)
             self._session_list_command_tasks.clear()
+            interrupt_tasks = list(self._interrupt_command_tasks)
+            for task in interrupt_tasks:
+                task.cancel()
+            if interrupt_tasks:
+                await asyncio.gather(*interrupt_tasks, return_exceptions=True)
+            self._interrupt_command_tasks.clear()
             catalog_hint_tasks = list(self._codex_catalog_hint_tasks)
             for task in catalog_hint_tasks:
                 task.cancel()
@@ -12079,6 +12092,14 @@ class WrapperMachine:
     ) -> None:
         ctx.state = state
         ctx.queued_query_wakeup.set()
+        if state == "idle":
+            interrupt_task = ctx.interrupt_request_task
+            if (interrupt_task is not None
+                    and interrupt_task is not asyncio.current_task()
+                    and not interrupt_task.done()):
+                interrupt_task.cancel()
+                if ctx.interrupt_request_task is interrupt_task:
+                    ctx.interrupt_request_task = None
         await self._emit(ctx, StateEvent(state=state, msg_id=msg_id, continuation=continuation))
         log.info("state transition", sid=ctx.session_id, state=state)
         settings = getattr(ctx.sdk, "context_settings", None)
@@ -12278,6 +12299,18 @@ class WrapperMachine:
         if cmd.type in {"get_status", "consume_rate_limit_reset_credit"}:
             self._start_status_command(cmd)
             return
+        if cmd.type == "interrupt" and (target := getattr(cmd, "sid", None)):
+            ctx = self._ctx_for(target)
+            active_turn = ctx is not None and ctx.state in {
+                "running", "interrupting", "draining",
+            }
+            if active_turn:
+                # A Stop for already-running native work must not wait behind a
+                # same-session metadata/control command in the ordered lane.
+                task = asyncio.create_task(self._process_command_safely(cmd))
+                self._interrupt_command_tasks.add(task)
+                task.add_done_callback(self._interrupt_command_tasks.discard)
+                return
         if cmd.type in {
             "get_engine_capabilities", "manage_engine_plugin",
             "manage_engine_skill", "manage_engine_hook",
@@ -15381,7 +15414,8 @@ class WrapperMachine:
             if before is None:
                 cached_events = _replace_history_control_rows(
                     cached_events,
-                    _history_control_rows(sid, ctx),
+                    await self._codex_history_controls(sid, ctx)
+                    if is_codex_hist else _history_control_rows(sid, ctx),
                 )
             else:
                 # Older cache schemas could persist transcript control rows on
@@ -15389,7 +15423,7 @@ class WrapperMachine:
                 # match the fresh-build path, which never mutates live controls.
                 cached_events = [
                     row for row in cached_events
-                    if row.get("type") not in {"model", "effort"}
+                    if row.get("type") not in _HISTORY_CONTROL_KINDS
                 ]
             log.info(
                 "history index hit", session_id=sid,
@@ -15951,7 +15985,8 @@ class WrapperMachine:
             _session_model(ctx) if ctx is not None else None
         ) or mdl
         control_rows = (
-            _history_control_rows(
+            await self._codex_history_controls(sid, ctx)
+            if before is None and is_codex_hist else _history_control_rows(
                 sid,
                 ctx,
                 fallback_model=history_model,
@@ -15974,7 +16009,7 @@ class WrapperMachine:
                 _replace_history_control_rows(narrative, control_rows)
                 if before is None else [
                     row for row in narrative
-                    if row.get("type") not in {"model", "effort"}
+                    if row.get("type") not in _HISTORY_CONTROL_KINDS
                 ]
             )
             oldest_id = _tid(selected[0]) if selected else None
@@ -16686,6 +16721,55 @@ class WrapperMachine:
             self._codex_goal_recovery_misses.popitem(last=False)
         return {**recovery.users, **commands}
 
+    async def _codex_history_controls(
+        self, sid: str, ctx: Optional[SessionContext],
+    ) -> list[dict]:
+        """Read controls for a cold history view without resuming its engine.
+
+        A catalog contains new-thread defaults, never this thread's controls.
+        Prefer the resident authority, otherwise read only this account's native
+        rollout. Unknown fields remain unknown; do not borrow global settings.
+        """
+        if ctx is not None:
+            rows = _history_control_rows(sid, ctx)
+            events = [_codex_speed_event(getattr(ctx.sdk, "service_tier", None))]
+            approval = _session_permission_mode(ctx)
+            if approval in CODEX_PERMISSION_MODES:
+                events.append(Perm(mode=approval))
+            events.append(PermissionProfile(profile=_session_permission_profile(ctx)))
+        else:
+            profile, native_sid = self._codex_target(sid)
+            home = self._codex_home(profile)
+            settings = await asyncio.to_thread(
+                codex_session_settings, native_sid,
+                self.cfg.history_source_max_bytes,
+                **({} if home is None else {"codex_home": home}),
+            )
+            rows = []
+            events = []
+            model = settings.get("model")
+            if isinstance(model, str) and model:
+                events.append(Model(model=model))
+            effort = settings.get("effort")
+            if isinstance(effort, str) and effort:
+                events.append(Effort(effort=effort))
+            elif settings.get("effort_is_default") is True:
+                events.append(Effort(effort=MODEL_DEFAULT_EFFORT))
+            if "service_tier" in settings:
+                events.append(_codex_speed_event(settings["service_tier"]))
+            approval = settings.get("approval_policy")
+            if approval in CODEX_PERMISSION_MODES:
+                events.append(Perm(mode=approval))
+            if "permission_profile" in settings:
+                events.append(PermissionProfile(profile=settings["permission_profile"]))
+            mode = settings.get("collaboration_mode")
+            if mode in CODEX_COLLABORATION_MODES:
+                events.append(CollaborationMode(mode=mode))
+        for event in events:
+            event.sid = sid
+            rows.append(event.model_dump(mode="json"))
+        return rows
+
     async def _build_official_codex_history(self, sid: str, **kwargs) -> History:
         async with codex_history_rpc_scope():
             return await self._read_official_codex_history(sid, **kwargs)
@@ -17165,15 +17249,8 @@ class WrapperMachine:
                 turn["fileChanges"] = changes[turn["id"]]
 
         control_rows: list[dict] = []
-        if before is None and ctx is not None:
-            model = _session_model(ctx)
-            effort = _session_effort(ctx)
-            if model:
-                control_rows.append(
-                    Model(model=model, sid=sid).model_dump(mode="json"))
-            if effort:
-                control_rows.append(
-                    Effort(effort=effort, sid=sid).model_dump(mode="json"))
+        if before is None:
+            control_rows = await self._codex_history_controls(sid, ctx)
         history = History(
             session_id=sid,
             revision=revision,
@@ -20144,6 +20221,11 @@ class WrapperMachine:
             )
             ctx.state = "interrupting"
             ctx.interrupt_event.set()
+            self._schedule_native_interrupt(ctx)
+            # Start the native stop before installing the autonomous drain
+            # watchdog. With a short configured drain window, the watchdog must
+            # not expire before a ready adapter gets its first scheduling turn.
+            await asyncio.sleep(0)
             for ask_id in tuple(ctx.pending_asks):
                 await self._close_pending_ask_locked(
                     ctx,
@@ -20162,51 +20244,85 @@ class WrapperMachine:
             # The scheduler only installs a watchdog without a managed reader;
             # otherwise that reader owns Stop until its finalizer hands off.
             self._schedule_claude_autonomous_interrupt_watchdog(ctx)
-        # A turn can still be reconnecting to apply effort/tier changes and may
-        # not have submitted its query yet.  Serialize against that final launch
-        # window: if the turn observes our event and aborts, it changes state to
-        # idle; otherwise query() has returned and the new live turn is safe to
-        # interrupt here.
-        async with ctx.launch_lock:
-            if ctx.state != "interrupting":
-                return
-            try:
-                await ctx.sdk.interrupt()
-            except CodexNoActiveTurnError as error:
-                if ctx.codex_turn_start_reconciling:
-                    # A bounded turn/start recovery can deliberately outlive
-                    # its worker after the daemon stayed unavailable. "No
-                    # active turn" on one replacement connection does not
-                    # resolve whether the original exactly-once submission ran;
-                    # keep the explicit input_busy lock until wrapper restart.
-                    log.warning(
-                        "Codex interrupt could not resolve frozen turn/start",
-                        session_id=ctx.session_id,
-                        turn_id=error.turn_id,
+        await asyncio.sleep(0)
+
+    def _schedule_native_interrupt(self, ctx: SessionContext) -> None:
+        current = ctx.interrupt_request_task
+        if current is not None and not current.done():
+            return
+        task = asyncio.create_task(self._send_native_interrupt(ctx))
+        ctx.interrupt_request_task = task
+
+        def clear_interrupt_task(done: asyncio.Task) -> None:
+            if ctx.interrupt_request_task is done:
+                ctx.interrupt_request_task = None
+
+        task.add_done_callback(clear_interrupt_task)
+
+    async def _send_native_interrupt(self, ctx: SessionContext) -> None:
+        """Send one bounded native stop without blocking command intake."""
+        current = asyncio.current_task()
+        loop = asyncio.get_running_loop()
+        deadline = ctx.interrupt_deadline
+        remaining = (self.cfg.drain_timeout if deadline is None else
+                     max(0.0, deadline - loop.time()))
+        lock_timeout = min(max(0.01, remaining),
+                           max(0.01, self.cfg.interrupt_rpc_timeout))
+        try:
+            async with asyncio.timeout(lock_timeout):
+                async with ctx.launch_lock:
+                    if ctx.state != "interrupting":
+                        return
+                    remaining = (self.cfg.drain_timeout
+                                 if ctx.interrupt_deadline is None else
+                                 max(0.0, ctx.interrupt_deadline - loop.time()))
+                    if remaining <= 0:
+                        return
+                    rpc_timeout = min(
+                        remaining,
+                        max(0.01, self.cfg.interrupt_rpc_timeout),
                     )
-                    return
-                if await self._reconcile_codex_no_active_turn(ctx, error):
-                    return
+                    async with asyncio.timeout(rpc_timeout):
+                        await ctx.sdk.interrupt()
+        except asyncio.TimeoutError:
+            log.warning(
+                "native interrupt request timed out; turn drain remains active",
+                session_id=self._ctx_wire_sid(ctx),
+                engine=ctx.engine,
+            )
+        except CodexNoActiveTurnError as error:
+            if ctx.codex_turn_start_reconciling:
                 log.warning(
-                    "Codex no-active-turn could not be reconciled safely",
+                    "Codex interrupt could not resolve frozen turn/start",
                     session_id=ctx.session_id,
-                    has_managed_turn=ctx.turn_task is not None,
-                    has_spontaneous_turn=ctx.codex_spontaneous_task is not None,
+                    turn_id=error.turn_id,
                 )
-            except Exception as e:
-                log.exception("interrupt call failed", error=str(e))
-                # The stream is still authoritative: a very fast turn may have
-                # completed just before this RPC, with its terminal frame already
-                # queued. Do not surface raw app-server text or force idle here.
-                # The managed/spontaneous consumer drains that frame; if it never
-                # arrives, the absolute interrupt deadline reconnects and unlocks.
-                if (
-                    ctx.turn_task is None
-                    and ctx.codex_spontaneous_task is None
-                    and not self._claude_autonomous_followup_pending(ctx)
-                    and not ctx.codex_turn_start_reconciling
-                ):
-                    await self._set_state(ctx, "idle")
+                return
+            if await self._reconcile_codex_no_active_turn(ctx, error):
+                return
+            log.warning(
+                "Codex no-active-turn could not be reconciled safely",
+                session_id=ctx.session_id,
+                has_managed_turn=ctx.turn_task is not None,
+                has_spontaneous_turn=ctx.codex_spontaneous_task is not None,
+            )
+        except Exception as exc:
+            log.warning(
+                "native interrupt request failed",
+                session_id=self._ctx_wire_sid(ctx),
+                engine=ctx.engine,
+                error_type=type(exc).__name__,
+            )
+            if (
+                ctx.turn_task is None
+                and ctx.codex_spontaneous_task is None
+                and not self._claude_autonomous_followup_pending(ctx)
+                and not ctx.codex_turn_start_reconciling
+            ):
+                await self._set_state(ctx, "idle")
+        finally:
+            if ctx.interrupt_request_task is current:
+                ctx.interrupt_request_task = None
 
     @classmethod
     def _read_claude_settings(cls, path: str) -> Optional[dict]:

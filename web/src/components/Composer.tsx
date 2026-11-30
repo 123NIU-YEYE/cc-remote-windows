@@ -46,6 +46,7 @@ import type { PendingQuery } from "../reducer";
 import { canEnqueueQuery, type QueueCapacity } from "../runtime-drain";
 import { ImeSubmitGuard } from "../ime-submit";
 import {
+  canQueueSubmit,
   classifyBusySubmit,
   shouldQueueOnTab,
   isComposerBusy,
@@ -62,9 +63,14 @@ import {
 import { PendingImageAttachments } from "./PendingImageAttachments";
 import { QueuedQueryChip } from "./QueuedQueryChip";
 import { UsageMeter } from "./UsageMeter";
+import type { Turn } from "../domain/conversation";
+import type { TurnUsageReadings } from "../turn-usage";
 import { VoiceInputButton, VoiceInputStatus } from "./VoiceInputButton";
 import { useVoiceInput, voiceInputAvailable } from "../use-voice-input";
+import { SendHoldRing, SendHoldStatus } from "./SendHold";
+import { useHoldGesture, useSendHold } from "../touch-hold";
 const SpeedPicker = lazy(() => import("./SpeedPicker").then(m => ({ default: m.SpeedPicker })));
+const OutputRate = lazy(() => import("./OutputRate").then(m => ({ default: m.OutputRate })));
 import { PasteCards } from "./PasteCards";
 import { uuid } from "../util";
 import {
@@ -110,6 +116,9 @@ interface Props {
   webSearch: "cached" | "live" | null;
   collaborationMode: CollaborationModeName;
   serviceTier?: string | null;
+  turns?: Turn[];
+  turnUsage?: TurnUsageReadings;
+  settingsLoading?: boolean;
   control?: SessionControl | null;
   // A native `claude`/`codex` in the terminal owns this session and is appending to
   // its transcript. We mirror it live but must NOT write: a cc session has a single
@@ -492,7 +501,8 @@ export function Composer(p: Props) {
     }
   }, [dshResult, p.draftKey, updateDraft]);
 
-  // Send prompt text to cc, honoring busy/queue/interrupt rules.
+  // Send prompt text to cc, honoring busy/queue/interrupt rules. Returns true
+  // once the prompt was handed off, so a hold can confirm its queue.
   const submitPrompt = (prompt: string, mode: SendMode = "steer") => {
     if (importing) { flash("请等待附件导入完成"); return; }
     const composed = composePastePrompt(pastes, prompt);
@@ -517,6 +527,7 @@ export function Composer(p: Props) {
             images.length ? images : undefined,
             files.length ? files : undefined)) {
           clearDraft(); resetTaHeight();
+          return true;
         }
         return;
       }
@@ -531,11 +542,13 @@ export function Composer(p: Props) {
       if (action === "enqueue") {
         if (p.onEnqueue(query)) {
           clearDraft(); resetTaHeight();
+          return true;
         }
         return;
       }
       if (p.onSetPending(query)) {
         clearDraft(); resetTaHeight();
+        return true;
       }
       return;
     }
@@ -543,6 +556,7 @@ export function Composer(p: Props) {
     if (p.onSendQuery(
         expandedPrompt, images.length ? images : undefined, files.length ? files : undefined)) {
       clearDraft(); resetTaHeight();
+      return true;
     }
   };
 
@@ -748,7 +762,7 @@ export function Composer(p: Props) {
     }
     if (route.kind === "empty") return;
     if (route.kind === "client") { runClientSlash(route.slash, route.args); return; }
-    submitPrompt(route.prompt, mode);
+    return submitPrompt(route.prompt, mode);
   };
 
   const requestButtonSend = () => {
@@ -766,10 +780,18 @@ export function Composer(p: Props) {
 
   const stopping = busy && !hasText && !hasAttachments;
   const interruptSettling = isInterruptSettling(p.state);
-  const sendIcon = stopping ? "stop" : "send";
-  const sendClass = "sendbtn" + (stopping ? " interrupt" : "");
   const disabled = locked || importing || (!busy && !hasText && !hasAttachments)
     || isSettlingStopDisabled(p.state, hasText || hasAttachments);
+  // Touch screens have no Tab: holding the send button queues instead.
+  const touchHold = useHoldGesture();
+  const holdArmed = touchHold && !disabled
+    && canQueueSubmit(p.state, hasText || hasAttachments);
+  const sendHold = useSendHold(holdArmed,
+    () => send(taRef.current?.value ?? input, "queue") === true, requestButtonSend);
+  const holdQueued = sendHold.phase === "queued";
+  const sendIcon = holdQueued ? "check" : stopping ? "stop" : "send";
+  const sendClass = "sendbtn" + (stopping && !holdQueued ? " interrupt" : "")
+    + (holdArmed ? " send-hold" : "");
   // Fall back to the raw id (not MODELS[0]) so a hidden model set via
   // "/model <id>" shows its actual id on the chip instead of "Mythos 5".
   const MODELS_E = modelsFor(p.engine, p.catalog), PERMS_E = p.engine === "dsh"
@@ -820,6 +842,7 @@ export function Composer(p: Props) {
       || { id: p.model, name: p.model, ds: "", ic: "cpu" })
     : null;
   const effortName = effortNameForDisplay(p.effort);
+  const unknownControl = p.settingsLoading ? "读取中" : "未公开";
   const perm = p.perm
     ? (PERMS_E.find((x) => x.id === p.perm)
       || { id: p.perm, name: p.perm, short: p.perm, ds: "", ic: "shield" })
@@ -920,17 +943,24 @@ export function Composer(p: Props) {
   const sendControl = canTalk || voiceActive ? (
     <VoiceInputButton stage={voice.stage}
       start={voice.start} release={voice.release} cancel={voice.cancel} />
-  ) : (
+  ) : (<>
     <button className={sendClass}
-      onPointerDown={() => {
+      onPointerDown={(event) => {
         if (imeSubmitRef.current.shouldCommitBeforeButtonSubmit()) taRef.current?.blur();
+        sendHold.onPointerDown(event);
       }}
-      onClick={requestButtonSend}
+      onContextMenu={sendHold.onContextMenu}
+      onClick={() => { if (!sendHold.swallowClick()) requestButtonSend(); }}
       disabled={disabled}
-      aria-label={interruptSettling && stopping ? "正在停止" : stopping ? "停止" : "发送"}>
+      aria-label={holdQueued ? "已加入队列"
+        : interruptSettling && stopping ? "正在停止" : stopping ? "停止" : "发送"}
+      aria-description={holdArmed ? "长按加入队列" : undefined}>
       <Icon name={sendIcon} size={19} />
+      {sendHold.phase === "charging" && <SendHoldRing />}
     </button>
-  );
+    {holdArmed && <button type="button" className="visually-hidden" tabIndex={-1}
+      onClick={sendHold.queueNow}>加入队列</button>}
+  </>);
 
   return (
     <div className={workSurface ? "composer work-composer" : "composer"}>
@@ -967,6 +997,7 @@ export function Composer(p: Props) {
           </div>
         )}
         {voiceActive ? <VoiceInputStatus stage={voice.stage} />
+          : sendHold.phase !== "idle" ? <SendHoldStatus phase={sendHold.phase} className="composer-notice" />
           : notice && <div className="composer-notice">{notice}</div>}
         {p.engine === "dsh" && <Suspense fallback={null}><DshCommandFeedback
           scope={p.draftKey} state={p.dsh} result={dshResult} /></Suspense>}
@@ -1054,10 +1085,11 @@ export function Composer(p: Props) {
                   </button>
                   <button type="button" onClick={() => setSheetKind("efforts")}
                     disabled={locked}>
-                    <span>思考强度</span><b>{effortName ?? "读取中"}</b>
+                    <span>思考强度</span><b>{effortName ?? unknownControl}</b>
                   </button>
                   {p.engine === "codex" && (
                     <Suspense fallback={null}><SpeedPicker row model={p.model} catalog={p.catalog}
+                      loading={p.settingsLoading}
                       scopeKey={p.draftKey} value={p.serviceTier}
                       disabled={locked || !p.onSetServiceTier}
                       onRefresh={p.onRequestModels}
@@ -1090,6 +1122,9 @@ export function Composer(p: Props) {
                   )}
                 </div>
               </details>
+              {p.engine === "claude" && <Suspense fallback={null}>
+                <OutputRate turns={p.turns ?? []} readings={p.turnUsage} />
+              </Suspense>}
               <span className={`work-run-state ${p.state}`}><i />{
                 p.state === "idle" ? "可以继续" : p.state === "running" ? "正在工作" : stateZh[p.state]
               }</span>
@@ -1135,9 +1170,9 @@ export function Composer(p: Props) {
               </span>
             ) : <>
               <button className="hint-ctl" onClick={() => { p.onRequestModels?.(); setSheetKind("models"); }}
-                disabled={locked} title="选择模型">{model?.name ?? "模型读取中"}</button>
+                disabled={locked} title="选择模型">{model?.name ?? `模型${unknownControl}`}</button>
               <button className="hint-ctl" onClick={() => setSheetKind("efforts")}
-                disabled={locked} title="思考强度">{effortName ?? "强度读取中"}</button>
+                disabled={locked} title="思考强度">{effortName ?? `强度${unknownControl}`}</button>
             </>}
             {p.engine === "codex" && p.collaborationMode === "plan" && (
               <button
@@ -1150,11 +1185,15 @@ export function Composer(p: Props) {
             )}
             {p.engine === "codex" && (
               <Suspense fallback={null}><SpeedPicker model={p.model} catalog={p.catalog}
+                loading={p.settingsLoading}
                 scopeKey={p.draftKey} value={p.serviceTier}
                 disabled={locked || !p.onSetServiceTier}
                 onRefresh={p.onRequestModels}
                 onChange={(tier) => p.onSetServiceTier?.(tier)} /></Suspense>
             )}
+            {p.engine === "claude" && <Suspense fallback={null}>
+              <OutputRate turns={p.turns ?? []} readings={p.turnUsage} />
+            </Suspense>}
             {(p.engine === "codex" || p.engine === "claude") && (
               <UsageMeter
                 engine={p.engine}

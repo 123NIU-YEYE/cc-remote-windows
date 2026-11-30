@@ -6337,6 +6337,9 @@ def test_codex_no_active_turn_interrupt_clears_only_phantom_spontaneous_state():
         handle._request = request
         machine._push_mirrored_history = repair
         await machine._handle_interrupt(SimpleNamespace(sid=ctx.key))
+        interrupt = ctx.interrupt_request_task
+        if interrupt is not None:
+            await asyncio.wait_for(interrupt, timeout=2)
 
         assert requests == [
             (

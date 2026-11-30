@@ -246,6 +246,144 @@ for (const side of [false, true]) {
   });
 }
 
+for (const surface of ["main", "work", "side"] as const) {
+  test(`${surface} composer queues a touch hold once the send ring fills`, async ({ page, browserName }, testInfo) => {
+    // Every hold waits out real timers, and WebKit's input round trips are slow.
+    test.slow();
+    const touch = testInfo.project.use.hasTouch === true;
+    // Chromium injects real touches, so its native long-press gesture runs
+    // too: no click follows a long press, and a context menu is requested.
+    const cdp = touch && browserName === "chromium" ? await page.context().newCDPSession(page) : null;
+    await page.goto(`${url}?engine=codex${surface === "main" ? "" : `&${surface}=1`}`);
+    const input = page.locator("textarea");
+    const events = page.getByTestId("events");
+    const ring = page.locator(".send-hold-ring");
+    const press = async (slide = 0) => {
+      const box = (await page.locator(".sendbtn, .btw-send").boundingBox())!;
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      if (cdp) {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        if (slide) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + slide, y }] });
+        return;
+      }
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      if (slide) await page.mouse.move(x + slide, y);
+    };
+    const lift = () => cdp
+      ? cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }) : page.mouse.up();
+    // One call: a loaded WebKit can take over a second per input round trip,
+    // which would turn separate down and up calls into a hold.
+    const tap = async () => {
+      if (cdp) { await press(); await lift(); return; }
+      const box = (await page.locator(".sendbtn, .btw-send").boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    };
+    await input.fill("after this task");
+    if (!touch) {
+      // Desktop queues with Tab; a long mouse press is still a plain click.
+      await press();
+      await page.waitForTimeout(1_400);
+      await expect(ring).toHaveCount(0);
+      await lift();
+      await expect(events).toHaveText(JSON.stringify([{ kind: "steer", prompt: "after this task" }]));
+      return;
+    }
+    // The ring and check are transient; record when each first appears
+    // instead of racing WebKit's slow locator round trips.
+    await page.evaluate(() => {
+      const seen: Record<string, number> = {};
+      const haptics: number[] = [];
+      const menus: boolean[] = [];
+      Object.assign(window, { holdTimes: seen, haptics, menus });
+      Object.defineProperty(navigator, "vibrate", { value: (duration: number) => {
+        haptics.push(duration);
+        return true;
+      } });
+      window.addEventListener("contextmenu", (event) => { menus.push(event.defaultPrevented); });
+      document.addEventListener("pointerdown", () => { seen.press = performance.now(); }, true);
+      new MutationObserver(() => {
+        const at = performance.now();
+        const status = document.querySelector("[role=status][class$=composer-notice]")?.textContent;
+        const label = document.querySelector(".sendbtn, .btw-send")!.getAttribute("aria-label");
+        if (document.querySelector(".send-hold-ring")) seen.ring ??= at;
+        if (status === "继续按住，加入队列") seen.charging ??= at;
+        if (document.querySelector("[data-testid=events]")!.textContent!.includes("queue")) seen.queue ??= at;
+        if (status === "已加入队列" && label === "已加入队列") seen.queued ??= at;
+        if (seen.queued && label === "停止") seen.stop ??= at;
+      }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    const send = page.getByRole("button", { name: "发送", exact: true });
+    const queueButton = page.getByRole("button", { name: "加入队列", exact: true });
+    await expect(send).toHaveAccessibleDescription("长按加入队列");
+    await press();
+    // The browser's native menu is device-dependent. Verify that the armed
+    // send button suppresses the event whenever the browser dispatches it.
+    await send.dispatchEvent("contextmenu", { bubbles: true, cancelable: true });
+    await expect(events).toHaveText(JSON.stringify([{ kind: "queue", prompt: "after this task" }]));
+    await expect(input).toHaveValue("");
+    await lift();
+    // The emptied button turns into Stop after the check; releasing the
+    // hold must not have stopped the task.
+    await expect(page.getByRole("button", { name: "停止", exact: true })).toBeVisible();
+    await expect(page.locator(".qchip")).toContainText("after this task");
+    await expect(events).toHaveText(JSON.stringify([{ kind: "queue", prompt: "after this task" }]));
+    const times = await page.evaluate(() => (window as Window & { holdTimes: Record<string, number> }).holdTimes);
+    for (const shown of [times.ring, times.charging]) {
+      expect(shown - times.press).toBeGreaterThanOrEqual(140);
+      expect(shown - times.press).toBeLessThan(1_000);
+    }
+    // Timers never fire early, so these bounds hold however slow rendering is.
+    expect(times.queue - times.press).toBeGreaterThanOrEqual(1_190);
+    expect(times.queued - times.queue).toBeLessThan(100);
+    expect(times.stop - times.press).toBeGreaterThanOrEqual(2_090);
+
+    await input.fill("clarify");
+    await tap();
+    await expect(events).toContainText('{"kind":"steer","prompt":"clarify"}');
+    // Sliding off the button cancels: the release sends nothing, and the
+    // draft stays for the next tap, which steers it.
+    await input.fill("never mind");
+    await press(30);
+    await page.waitForTimeout(1_400);
+    await expect(ring).toHaveCount(0);
+    await lift();
+    await tap();
+    // An empty draft keeps Stop as before: no ring, and the release stops.
+    await expect(queueButton).toHaveCount(0);
+    await press();
+    await page.waitForTimeout(250);
+    await expect(ring).toHaveCount(0);
+    await lift();
+    await expect(events).toHaveText(JSON.stringify([
+      { kind: "queue", prompt: "after this task" }, { kind: "steer", prompt: "clarify" },
+      { kind: "steer", prompt: "never mind" }, { kind: "stop", prompt: "" },
+    ]));
+    // Screen readers activate a separate button instead of holding.
+    await input.fill("for later");
+    await queueButton.dispatchEvent("click");
+    await expect(events).toContainText('{"kind":"queue","prompt":"for later"}');
+    await expect(input).toHaveValue("");
+    const feedback = await page.evaluate(() => {
+      const recorded = window as Window & { haptics: number[]; menus: boolean[] };
+      return { haptics: recorded.haptics, menus: recorded.menus };
+    });
+    expect(feedback.haptics).toEqual([25, 25]);
+    expect(feedback.menus.length).toBeGreaterThan(0);
+    expect(feedback.menus.every(Boolean)).toBe(true);
+    // An idle chat has nothing to queue behind, so a press sends at once.
+    await page.getByTestId("state").evaluate(button => (button as HTMLButtonElement).click());
+    await input.fill("start fresh");
+    await expect(send).not.toHaveAccessibleDescription("长按加入队列");
+    await expect(queueButton).toHaveCount(0);
+    await press();
+    await page.waitForTimeout(250);
+    await expect(ring).toHaveCount(0);
+    await lift();
+    await expect(events).toContainText('{"kind":"send","prompt":"start fresh"}');
+  });
+}
+
 test("main composer gives command and skill completion priority over Tab queueing", async ({ page }) => {
   await page.goto(`${url}?engine=codex`);
   const input = page.locator("textarea");

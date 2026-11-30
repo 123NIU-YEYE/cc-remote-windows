@@ -19,6 +19,7 @@ import { normalizeEngine, PROTOCOL_VERSION, type Engine, type ServerEvent, type 
 import { isThemeChoice } from "../src/themes";
 import { useTheme } from "../src/use-theme";
 import { useBoldText } from "../src/use-bold-text";
+import { useCollapseProcess } from "../src/use-collapse-process";
 import { useMobileViewport } from "../src/use-mobile-viewport";
 
 const params = new URLSearchParams(location.search);
@@ -54,6 +55,7 @@ export function ThemePreview() {
   const appearance = useTheme(engine);
   const { selectTheme } = appearance;
   const { boldText, setBoldText } = useBoldText();
+  const { collapseProcess, setCollapseProcess } = useCollapseProcess();
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 980);
   const [active, setActive] = useState("preview");
   const [space, setSpace] = useState<"code" | "work">("code");
@@ -99,6 +101,7 @@ export function ThemePreview() {
         <EngineSelector engine={engine} onChange={setEngine} />
         <HeaderMenu engine={engine} appearance={appearance}
           boldText={boldText} onBoldText={setBoldText}
+          collapseProcess={collapseProcess} onCollapseProcess={setCollapseProcess}
           notificationMode="off" notificationBinding="off" notificationAvailable={false}
           onNotificationMode={async () => false} onOpenUsageActivity={noop} onLogout={noop} />
       </header>
@@ -109,7 +112,8 @@ export function ThemePreview() {
         category: "runtime", title: "本轮仅支持对话回滚",
         message: "本轮文件状态无法安全记录；对话仍可正常回滚。",
       }]} onDismiss={noop} />}
-      <ChatView sid="preview" turns={runtime.turns} engine={engine} historyScopeKey={engine} />
+      <ChatView sid="preview" turns={runtime.turns} engine={engine} historyScopeKey={engine}
+        collapseProcess={collapseProcess} />
       <Composer draftKey={engine} draftStore={drafts.current} state="idle"
         backgroundTasks={<BackgroundTaskControl processes={runtime.backgroundProcesses} />}
         connState="connected" wrapperOnline

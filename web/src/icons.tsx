@@ -101,6 +101,7 @@ const PATHS: Record<string, string> = {
   work: '<rect x="3.5" y="7" width="17" height="12.5" rx="2.5"/><path d="M8.5 7V5.5A1.5 1.5 0 0110 4h4a1.5 1.5 0 011.5 1.5V7M3.5 12h17M10 12v2h4v-2"/>',
   code: '<path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5M14 4l-4 16"/>',
   chev: '<path d="M6 9l6 6 6-6"/>',
+  collapse: '<path d="M7 20l5-5 5 5M7 4l5 5 5-5"/>',
   'chevrons-left': '<path d="M11 7l-5 5 5 5M18 7l-5 5 5 5"/>',
   'chevrons-right': '<path d="M13 7l5 5-5 5M6 7l5 5-5 5"/>',
   cpu: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M9.5 2.5v2M14.5 2.5v2M9.5 19.5v2M14.5 19.5v2M2.5 9.5h2M2.5 14.5h2M19.5 9.5h2M19.5 14.5h2"/>',

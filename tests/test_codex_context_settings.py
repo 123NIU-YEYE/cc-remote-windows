@@ -378,7 +378,7 @@ async def test_unconfirmed_context_is_not_reloaded_at_each_turn_boundary(
     ctx = SimpleNamespace(
         sdk=handle, engine="codex", session_id="one", space="code", btw=False,
         state="running", query_lock=asyncio.Lock(), queued_query_wakeup=asyncio.Event(),
-        auto_compact_apply_task=None,
+        auto_compact_apply_task=None, interrupt_request_task=None,
     )
     machine = SimpleNamespace(_emit=AsyncMock(), _is_resident_context=lambda _ctx: True)
     machine._publish_codex_context = lambda ctx: WrapperMachine._publish_codex_context(machine, ctx)
