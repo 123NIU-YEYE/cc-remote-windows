@@ -25,7 +25,7 @@ const WEBKIT_GENERAL_EXCLUSIONS = [
 
 export default defineConfig({
   testDir: "./tests",
-  testMatch: ["history-browser.spec.ts", "background-tasks.spec.ts", "themes.spec.ts", "mobile-sidebar.spec.ts"],
+  testMatch: ["history-browser.spec.ts", "background-tasks.spec.ts", "themes.spec.ts", "mobile-sidebar.spec.ts", "send-hold.spec.ts"],
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 2 : 0,
@@ -46,6 +46,11 @@ export default defineConfig({
         ...devices["Desktop Chrome"],
         viewport: { width: 900, height: 720 },
       },
+    },
+    {
+      name: "chromium-touch-send",
+      testMatch: "send-hold.spec.ts",
+      use: { ...devices["Pixel 7"] },
     },
     {
       name: "webkit-desktop-selection",

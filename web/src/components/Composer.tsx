@@ -61,6 +61,8 @@ import {
 import { PendingImageAttachments } from "./PendingImageAttachments";
 import { QueuedQueryChip } from "./QueuedQueryChip";
 import { UsageMeter } from "./UsageMeter";
+import { SendHoldRing, SendHoldStatus } from "./SendHold";
+import { useHoldGesture, useSendHold } from "../touch-hold";
 const OutputRate = lazy(() => import("./OutputRate").then(m => ({ default: m.OutputRate })));
 import type { Turn } from "../domain/conversation";
 import type { TurnUsageReadings } from "../turn-usage";
@@ -489,7 +491,7 @@ export function Composer(p: Props) {
   }, [dshResult, p.draftKey, updateDraft]);
 
   // Send prompt text to cc, honoring busy/queue/interrupt rules.
-  const submitPrompt = (prompt: string) => {
+  const submitPrompt = (prompt: string, mode: SendMode = p.sendMode) => {
     if (importing) { flash("请等待附件导入完成"); return; }
     const composed = composePastePrompt(pastes, prompt);
     if (!composed.ok) {
@@ -504,7 +506,7 @@ export function Composer(p: Props) {
     };
     if (busy) {
       const action = classifyBusySubmit(
-        p.state, p.sendMode, p.engine ?? "claude",
+        p.state, mode, p.engine ?? "claude",
         !!expandedPrompt || hasAttachments);
       if (action === "noop") return;
       if (action === "steer") {
@@ -516,19 +518,18 @@ export function Composer(p: Props) {
         }
         return;
       }
-      const unconfirmed = p.sendMode === "queue"
+      const unconfirmed = mode === "queue"
         ? p.unconfirmedQueued : p.unconfirmedReplaceable;
-      const capacity = p.sendMode === "queue"
+      const capacity = mode === "queue"
         ? p.queueCapacity : p.replaceQueueCapacity;
       if (!canEnqueueQuery(unconfirmed, query, capacity)) {
         flash("排队已满（最多 32 条 / 64 MiB），请先等待发送");
         return;
       }
       if (action === "enqueue") {
-        if (p.onEnqueue(query)) {
-          clearDraft(); resetTaHeight();
-        }
-        return;
+        if (!p.onEnqueue(query)) return false;
+        clearDraft(); resetTaHeight();
+        return true;
       }
       if (p.onSetPending(query)) {
         clearDraft(); resetTaHeight();
@@ -708,15 +709,17 @@ export function Composer(p: Props) {
     focusTa(); growTa();
   };
 
-  const send = (value = taRef.current?.value ?? input) => {
-    if (locked || importing) return;
+  const send = (value = taRef.current?.value ?? input, queueFromHold = false) => {
+    if (locked || importing || (queueFromHold && p.state !== "running")) return;
     const route = routeComposerInput(value, p.engine, p.surface);
+    if (queueFromHold && route.kind !== "prompt") return;
     if (route.kind === "blocked") { flash(route.message); return; }
     const raw = value.trim();
     const parsed = parseSlash(raw);
     const nativeSkill = parsed && p.engine === "dsh" && p.skills?.some(skill => skill.name === parsed.slash)
       && !p.dsh?.commands.some(command => command.name === parsed.slash);
     if (p.engine === "dsh" && parsed && !nativeSkill && !clientSlashesFor("dsh").has(parsed.slash)) {
+      if (queueFromHold) return;
       if (p.dsh?.commands.length && !p.dsh.commands.some(command => command.name === parsed.slash)) {
         flash(`此 DSH 会话没有 /${parsed.slash} 命令`); return;
       }
@@ -734,7 +737,7 @@ export function Composer(p: Props) {
     }
     if (route.kind === "empty") return;
     if (route.kind === "client") { runClientSlash(route.slash, route.args); return; }
-    submitPrompt(route.prompt);
+    return submitPrompt(route.prompt, queueFromHold ? "queue" : p.sendMode);
   };
 
   const requestButtonSend = () => {
@@ -752,12 +755,20 @@ export function Composer(p: Props) {
 
   const stopping = busy && !hasText && !hasAttachments;
   const interruptSettling = isInterruptSettling(p.state);
-  const sendIcon = !busy ? "send" : stopping ? "stop"
-    : p.sendMode === "steer" ? "send"
-      : "queue";
-  const sendClass = "sendbtn" + (stopping ? " interrupt" : "");
   const disabled = locked || importing || (!busy && !hasText && !hasAttachments)
     || isSettlingStopDisabled(p.state, hasText || hasAttachments);
+  const touchHold = useHoldGesture();
+  const holdArmed = touchHold && !disabled && p.state === "running"
+    && (hasText || hasAttachments)
+    && routeComposerInput(input, p.engine, p.surface).kind === "prompt"
+    && !(p.engine === "dsh" && parseSlash(input.trim()));
+  const sendHold = useSendHold(p.draftKey, holdArmed,
+    () => send(taRef.current?.value ?? input, true) === true, requestButtonSend);
+  const holdQueued = sendHold.phase === "queued";
+  const sendIcon = holdQueued ? "check" : !busy ? "send" : stopping ? "stop"
+    : p.sendMode === "steer" ? "send" : "queue";
+  const sendClass = "sendbtn" + (stopping && !holdQueued ? " interrupt" : "")
+    + (holdArmed ? " send-hold" : "");
   // Fall back to the raw id (not MODELS[0]) so a hidden model set via
   // "/model <id>" shows its actual id on the chip instead of "Mythos 5".
   const MODELS_E = modelsFor(p.engine, p.catalog), PERMS_E = p.engine === "dsh"
@@ -879,17 +890,23 @@ export function Composer(p: Props) {
     />
   );
 
-  const sendControl = (
-    <button className={sendClass}
-      onPointerDown={() => {
+  const sendControl = <>
+    <button type="button" className={sendClass}
+      onPointerDown={(event) => {
         if (imeSubmitRef.current.shouldCommitBeforeButtonSubmit()) taRef.current?.blur();
+        sendHold.onPointerDown(event);
       }}
-      onClick={requestButtonSend}
+      onContextMenu={sendHold.onContextMenu}
+      onClick={() => { if (!sendHold.swallowClick()) requestButtonSend(); }}
       disabled={disabled}
-      aria-label={interruptSettling && stopping ? "正在停止" : stopping ? "停止" : "发送"}>
+      aria-label={holdQueued ? "已加入队列" : interruptSettling && stopping ? "正在停止" : stopping ? "停止" : "发送"}
+      aria-description={holdArmed ? "长按加入队列" : undefined}>
       <Icon name={sendIcon} size={19} />
+      {sendHold.phase === "charging" && <SendHoldRing />}
     </button>
-  );
+    {holdArmed && <button type="button" className="send-hold-accessible" tabIndex={-1}
+      onClick={sendHold.queueNow}>加入队列</button>}
+  </>;
 
   return (
     <div className={workSurface ? "composer work-composer" : "composer"}>
@@ -925,7 +942,9 @@ export function Composer(p: Props) {
             )}
           </div>
         )}
-        {notice && <div className="composer-notice">{notice}</div>}
+        {sendHold.phase !== "idle"
+          ? <SendHoldStatus phase={sendHold.phase} className="composer-notice" />
+          : notice && <div className="composer-notice">{notice}</div>}
         {p.engine === "dsh" && <Suspense fallback={null}><DshCommandFeedback
           scope={p.draftKey} state={p.dsh} result={dshResult} /></Suspense>}
         {(p.queue.length > 0 || p.pendingSend || p.failedDeferred.length > 0) && (

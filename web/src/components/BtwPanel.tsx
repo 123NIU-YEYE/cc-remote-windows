@@ -18,6 +18,8 @@ import { Icon } from "../icons";
 import { SideChatIcon } from "./SideChatIcon";
 import { SpeedPicker } from "./SpeedPicker";
 import { OutputRate } from "./OutputRate";
+import { SendHoldRing, SendHoldStatus } from "./SendHold";
+import { useHoldGesture, useSendHold } from "../touch-hold";
 import { PanelTabs, type RightPanelView } from "./PanelTabs";
 import { NoticeStack } from "./NoticeStack";
 import type {
@@ -353,10 +355,12 @@ export function BtwPanel(p: Props) {
     if (taRef.current) grow(taRef.current);
   }, [input, p.draftKey, lockReason, expanded]);
 
-  const submit = (value = taRef.current?.value ?? input) => {
+  const submit = (value = taRef.current?.value ?? input, queueFromHold = false) => {
     if (awaitingFirstChat || !p.sid || inputLockedRef.current) return;
     if (importingRef.current) { flash("请等待附件导入完成"); return; }
     const command = parseSlash(value.trim());
+    if (queueFromHold && (submitState !== "running" || command)) return;
+    const mode = queueFromHold ? "queue" : p.sendMode;
     if (command?.slash === "fast" && p.engine === "codex") {
       if (p.onSetServiceTier("toggle")) {
         setInput("");
@@ -412,7 +416,7 @@ export function BtwPanel(p: Props) {
     };
     if (runtimeBusy) {
       const action = classifyBusySubmit(
-        submitState, p.sendMode,
+        submitState, mode,
         p.engine,
         prompt.length > 0 || hasAttachments);
       if (action === "noop") return;
@@ -423,9 +427,9 @@ export function BtwPanel(p: Props) {
         }
         return;
       }
-      const unconfirmed = p.sendMode === "queue"
+      const unconfirmed = mode === "queue"
         ? p.unconfirmedQueued : p.unconfirmedReplaceable;
-      const capacity = p.sendMode === "queue"
+      const capacity = mode === "queue"
         ? p.queueCapacity : p.replaceQueueCapacity;
       if (!canEnqueueQuery(unconfirmed, query, capacity)) {
         flash("排队已满（最多 32 条 / 64 MiB），请先等待发送");
@@ -438,7 +442,7 @@ export function BtwPanel(p: Props) {
       }
       clearDraft();
       resetTaHeight();
-      return;
+      return action === "enqueue";
     }
     if (!prompt && !hasAttachments) return;
     if (p.onSend(prompt, query.images, query.files)) {
@@ -470,14 +474,19 @@ export function BtwPanel(p: Props) {
   const effortName = effortNameForDisplay(p.rt?.effort);
   const stopping = runtimeBusy && !hasContent;
   const interruptSettling = isInterruptSettling(submitState);
-  const sendIcon = !runtimeBusy ? "send"
-    : stopping ? "stop" : p.sendMode === "steer"
-      ? "send" : "queue";
-  const sendClass = "btw-send"
-    + (stopping ? " interrupt" : "");
   const sendDisabled = attachmentsLocked || importing
     || (!runtimeBusy && !hasContent)
     || isSettlingStopDisabled(submitState, hasContent);
+  const touchHold = useHoldGesture();
+  const holdArmed = touchHold && !sendDisabled && submitState === "running"
+    && hasContent && !parseSlash(input.trim());
+  const sendHold = useSendHold(p.draftKey, holdArmed,
+    () => submit(taRef.current?.value ?? input, true) === true, requestButtonAction);
+  const holdQueued = sendHold.phase === "queued";
+  const sendIcon = holdQueued ? "check" : !runtimeBusy ? "send"
+    : stopping ? "stop" : p.sendMode === "steer" ? "send" : "queue";
+  const sendClass = "btw-send" + (stopping && !holdQueued ? " interrupt" : "")
+    + (holdArmed ? " send-hold" : "");
 
   return (
     <PanelFrame className={"btw-panel" + (expanded ? " btw-expanded" : "")}
@@ -609,7 +618,9 @@ export function BtwPanel(p: Props) {
       )}
       <div className="btw-composer">
         {lockReason && <div className="btw-readonly-notice" role="status">{lockReason}</div>}
-        {notice && <div className="btw-composer-notice">{notice}</div>}
+        {sendHold.phase !== "idle"
+          ? <SendHoldStatus phase={sendHold.phase} className="btw-composer-notice" />
+          : notice && <div className="btw-composer-notice">{notice}</div>}
         {(
           (p.rt?.queue.length ?? 0) > 0
           || !!p.rt?.pendingSend
@@ -697,18 +708,22 @@ export function BtwPanel(p: Props) {
                 submit(event.currentTarget.value);
               }}
             />
-            <button className={sendClass}
-              onPointerDown={() => {
-                if (imeSubmitRef.current.shouldCommitBeforeButtonSubmit()) {
-                  taRef.current?.blur();
-                }
+            <button type="button" className={sendClass}
+              onPointerDown={(event) => {
+                if (imeSubmitRef.current.shouldCommitBeforeButtonSubmit()) taRef.current?.blur();
+                sendHold.onPointerDown(event);
               }}
-              onClick={requestButtonAction}
+              onContextMenu={sendHold.onContextMenu}
+              onClick={() => { if (!sendHold.swallowClick()) requestButtonAction(); }}
               disabled={sendDisabled}
-              aria-label={interruptSettling && stopping
-                ? "正在停止" : stopping ? "停止" : "发送"}>
+              aria-label={holdQueued ? "已加入队列" : interruptSettling && stopping
+                ? "正在停止" : stopping ? "停止" : "发送"}
+              aria-description={holdArmed ? "长按加入队列" : undefined}>
               <Icon name={sendIcon} size={18} />
+              {sendHold.phase === "charging" && <SendHoldRing />}
             </button>
+            {holdArmed && <button type="button" className="send-hold-accessible" tabIndex={-1}
+              onClick={sendHold.queueNow}>加入队列</button>}
           </div>
         </div>
         <div className="btw-controls">

@@ -1611,6 +1611,19 @@ html.panel-resizing,html.panel-resizing *{ cursor:col-resize !important; user-se
   background:var(--accent); color:var(--on-accent,#fff); flex:none; transition:.16s; }
 .sendbtn:disabled{ background:var(--border-strong); color:var(--faint); cursor:default; }
 .sendbtn svg{ width:19px; height:19px; }
+.send-hold-accessible{ position:absolute; width:1px; height:1px; margin:-1px; padding:0;
+  overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
+.send-hold{ position:relative; touch-action:none; user-select:none; -webkit-user-select:none;
+  -webkit-touch-callout:none; }
+.send-hold svg.send-hold-ring{ position:absolute; inset:-5px auto auto -5px;
+  width:calc(100% + 10px); height:calc(100% + 10px); overflow:visible;
+  pointer-events:none; transform:rotate(-90deg); }
+.send-hold-ring circle{ fill:none; stroke-width:3; }
+.send-hold-track{ stroke:var(--accent-line); }
+.send-hold-fill{ stroke:var(--accent); stroke-linecap:round; stroke-dasharray:139; stroke-dashoffset:139;
+  animation:send-hold-fill linear forwards; }
+@keyframes send-hold-fill{ to{ stroke-dashoffset:0; } }
+@media (prefers-reduced-motion:reduce){ .send-hold-fill{ stroke-dashoffset:0; opacity:.5; } }
 .sendbtn.interrupt{ background:var(--danger); color:var(--on-danger,#fff); }
 .hint{ display:flex; align-items:center; gap:12px; font-size:11px; color:var(--faint); padding:7px 2px 1px; }
 .hint-right{ position:relative; display:flex; align-items:center; gap:14px; margin-left:auto; flex:none; }
