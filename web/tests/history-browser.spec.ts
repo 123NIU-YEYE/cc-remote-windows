@@ -10428,6 +10428,103 @@ test("switching sessions clears retained desktop text selection", async ({
   expect(await page.locator(".turn").count()).toBeLessThan(40);
 });
 
+test("nested process disclosures collapse all without moving the reader", async ({
+  page,
+}, testInfo) => {
+  // Three full-history scrolls plus frame sampling exceed WebKit's default budget.
+  test.slow();
+  await page.goto("/tests/history-browser.html?timeline=1&engine=claude");
+  await scrollThreadToEdge(page, "start", testInfo.project.name);
+  const timeline = page.locator('[data-turn-id="timeline"]');
+  const head = timeline.locator(".turn-process-head");
+  const activity = timeline.locator("details.process-activity");
+  const reasoning = timeline.locator("details.process-reasoning");
+  const collapseAll = page.getByRole("button", { name: "收起全部思考过程", exact: true });
+  await expect(collapseAll).toHaveCount(0);
+  await head.click();
+  await activity.locator(":scope > summary").click();
+  await expect(reasoning).toHaveAttribute("open", "");
+  await expect(collapseAll).toBeVisible();
+  // Read the answer below the open process. A real gesture owns the scroll;
+  // a bare scrollTop write is a layout shift the thread may undo.
+  if (isMobileWebKitProject(testInfo.project.name)) await dispatchTouchGesture(page, -60);
+  else await page.locator(".thread").dispatchEvent("wheel", { deltaY: 80 });
+  await page.locator(".thread").evaluate((thread) => {
+    const answer = thread.querySelector('[data-turn-id="timeline"] .assistant-answer-segment .prose p')!;
+    thread.scrollTop += answer.getBoundingClientRect().top - thread.getBoundingClientRect().top - 24;
+    thread.dispatchEvent(new Event("scroll"));
+  });
+  await waitForScrollIdle(page);
+  // Let the gesture's idle window close before acting on the settled view.
+  await page.waitForTimeout(400);
+  const samples = await page.evaluate(async () => {
+    const thread = document.querySelector<HTMLElement>(".thread")!;
+    const answer = () => document.querySelector<HTMLElement>(
+      '[data-turn-id="timeline"] .assistant-answer-segment .prose p')!;
+    const offset = () => answer().getBoundingClientRect().top - thread.getBoundingClientRect().top;
+    const before = offset();
+    document.querySelector<HTMLButtonElement>('button[aria-label="收起全部思考过程"]')!.click();
+    const offsets = [offset()];
+    for (let frame = 0; frame < 20; frame += 1) {
+      await new Promise(requestAnimationFrame);
+      offsets.push(offset());
+    }
+    return { before, offsets };
+  });
+  expect(samples.before).toBeGreaterThan(20);
+  for (const offset of samples.offsets) expect(Math.abs(offset - samples.before)).toBeLessThan(1);
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await expect(collapseAll).toHaveCount(0);
+
+  // A later choice wins; the collapsed children stay closed until opened.
+  await head.click();
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+  await expect(activity).not.toHaveAttribute("open", "");
+  await expect(reasoning).not.toHaveAttribute("open", "");
+  await reasoning.locator(":scope > summary").click();
+  await expect(reasoning).toHaveAttribute("open", "");
+  await expect(collapseAll).toBeVisible();
+  await scrollThreadToEdge(page, "end", testInfo.project.name);
+  await expect(timeline).toHaveCount(0);
+  await scrollThreadToEdge(page, "start", testInfo.project.name);
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+  await expect(reasoning).toHaveAttribute("open", "");
+  await expect(timeline.locator("details.process-activity")).not.toHaveAttribute("open", "");
+});
+
+test("live append follows a collapsed process timeline", async ({ page }) => {
+  for (const preference of [true, false]) {
+    await page.goto(`/tests/history-browser.html?codex-live-burst=1&hold-burst-end=1${
+      preference ? "&collapse-process=1" : ""}`);
+    const thread = page.locator(".thread");
+    await thread.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await waitForScrollIdle(page);
+    const head = page.locator(".turn-process-head");
+    const collapseAll = page.getByRole("button", { name: "收起全部思考过程", exact: true });
+    await page.getByTestId("start-codex-burst").click();
+    await expect(head).toContainText("正在处理");
+    if (preference) {
+      // The preference leaves the streaming turn one progress line.
+      await expect(head).toHaveAttribute("aria-expanded", "false");
+      await expect(collapseAll).toHaveCount(0);
+    } else {
+      await expect(head).toHaveAttribute("aria-expanded", "true");
+      await collapseAll.click();
+      await expect(head).toHaveAttribute("aria-expanded", "false");
+    }
+    await expect.poll(() => thread.evaluate((node) =>
+      node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(2);
+    // Later tool updates leave the process closed. The test owns the terminal.
+    await expect(page.locator("html")).toHaveAttribute("data-codex-burst", "ready");
+    await page.getByTestId("finish-codex-burst").click();
+    await expect(page.locator("html")).toHaveAttribute("data-codex-burst", "done");
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(".turn-process.open > .process-timeline")).toHaveCount(0);
+    await expect.poll(() => thread.evaluate((node) =>
+      node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(2);
+  }
+});
+
 test("nested process disclosures survive virtual row unmounts", async ({
   page,
 }, testInfo) => {

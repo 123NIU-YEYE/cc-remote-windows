@@ -877,6 +877,9 @@ function CodexLiveBurstFixture() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const composerLive = params.has("composer-live");
   const composerPaste = params.has("composer-paste");
+  const collapseProcess = params.has("collapse-process");
+  const holdBurstEnd = params.has("hold-burst-end");
+  const finishBurstRef = useRef<(() => void) | null>(null);
   const [lastComposerPrompt, setLastComposerPrompt] = useState<string | null>(null);
   const [lastComposerImageCount, setLastComposerImageCount] = useState(0);
   const [composerDraft, setComposerDraft] = useState("a");
@@ -944,6 +947,30 @@ function CodexLiveBurstFixture() {
         duration_ms: 40,
       });
     };
+    const finishBurst = () => {
+      finishBurstRef.current = null;
+      emit({
+        type: "assistant_msg_start",
+        message_id: "burst-final",
+        channel: "final",
+      });
+      emit({
+        type: "delta",
+        message_id: "burst-final",
+        channel: "final",
+        text: "检查完成，所有工具均已返回。",
+      });
+      emit({
+        type: "assistant_msg_end",
+        message_id: "burst-final",
+        channel: "final",
+      });
+      emit({ type: "turn_end", turn_id: "burst-turn-native", result: {
+        subtype: "success", duration_ms: 432, is_error: false,
+      } });
+      runningRef.current = false;
+      document.documentElement.dataset.codexBurst = "done";
+    };
     for (let tick = 1; tick <= CODEX_BURST_TICKS; tick += 1) {
       const timer = window.setTimeout(() => {
         if ((tick - 1) % 4 === 0) {
@@ -993,37 +1020,17 @@ function CodexLiveBurstFixture() {
           message_id: "burst-commentary",
           channel: "commentary",
         });
-        emit({
-          type: "assistant_msg_start",
-          message_id: "burst-final",
-          channel: "final",
-        });
-        emit({
-          type: "delta",
-          message_id: "burst-final",
-          channel: "final",
-          text: "检查完成，所有工具均已返回。",
-        });
-        emit({
-          type: "assistant_msg_end",
-          message_id: "burst-final",
-          channel: "final",
-        });
-        emit({
-          type: "turn_end",
-          turn_id: "burst-turn-native",
-          result: {
-            subtype: "success",
-            duration_ms: 432,
-            is_error: false,
-          },
-        });
-        runningRef.current = false;
-        document.documentElement.dataset.codexBurst = "done";
+
+        if (holdBurstEnd) {
+          finishBurstRef.current = finishBurst;
+          document.documentElement.dataset.codexBurst = "ready";
+        } else {
+          finishBurst();
+        }
       }, tick * 12);
       timersRef.current.push(timer);
     }
-  }, [emit]);
+  }, [emit, holdBurstEnd]);
 
   return (
     <main style={{ height: "100dvh", display: "flex", flexDirection: "column" }}>
@@ -1032,10 +1039,12 @@ function CodexLiveBurstFixture() {
           onClick={startBurst}>
           start Codex burst
         </button>
+        {holdBurstEnd && <button data-testid="finish-codex-burst" type="button"
+          onClick={() => finishBurstRef.current?.()}>finish Codex burst</button>}
       </div>
       <ChatView sid={CODEX_BURST_SID} turns={runtime.turns}
         engine="codex" historyRevision="codex-burst-r1"
-        historyScopeKey="fixture-codex-burst"
+        historyScopeKey="fixture-codex-burst" collapseProcess={collapseProcess}
         onEdit={() => {}} onGetDiff={() => {}} />
       {composerLive && (
         <div data-testid="live-composer-shell">

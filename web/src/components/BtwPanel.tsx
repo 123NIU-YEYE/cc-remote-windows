@@ -90,6 +90,7 @@ interface Props {
   focusRequested?: boolean;
   onFocusConsumed?: () => void;
   chatViewRef?: Ref<ChatViewHandle>;
+  collapseProcess?: boolean;
   active: RightPanelView;
   hasArtifact: boolean;
   artifactKind?: Artifact["kind"];
@@ -563,7 +564,7 @@ export function BtwPanel(p: Props) {
             // view, then swap its data once without a blank/loading frame.
             : <ChatView key={p.sid} ref={p.chatViewRef} sid={p.sid ?? null} turns={turns}
                 engine={p.engine}
-                turnUsage={historyView?.turnUsage}
+                turnUsage={historyView?.turnUsage} collapseProcess={p.collapseProcess}
                 activeTurnId={activeTurnId}
                 onEdit={() => {}} onGetDiff={() => {}}
                 onOpenFile={p.onOpenFile}

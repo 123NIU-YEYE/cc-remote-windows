@@ -41,7 +41,7 @@ import type { Turn } from "./domain/conversation";
 import { uuid } from "./util";
 import { TurnFilePageRequests, type LoadTurnFilePage } from "./turn-file-pages";
 import { Icon } from "./icons";
-import { ChatView, type ChatViewHandle } from "./components/ChatView";
+import type { ChatViewHandle } from "./components/ChatView";
 import { applyRoomEvent, type RoomsState } from "./rooms-state";
 import type { QuestionDraft } from "./components/QuestionSheet";
 import { Composer } from "./components/Composer";
@@ -280,6 +280,7 @@ import type { AgentDetailSelection } from "./components/AgentDetailController";
 import type { RightPanelView } from "./components/PanelTabs";
 import { useTheme } from "./use-theme";
 import { useBoldText } from "./use-bold-text";
+import { useCollapseProcess } from "./use-collapse-process";
 
 const HeaderMenu = lazy(() => import("./components/HeaderMenu").then(
   ({ HeaderMenu: Menu }) => ({ default: Menu }),
@@ -291,6 +292,7 @@ const DshGoalPanel = lazy(() => import("./components/DshGoalPanel"));
 const GoalPanel = lazy(() => import("./components/GoalPanel").then(
   ({ GoalPanel: Panel }) => ({ default: Panel }),
 ));
+const ChatView = lazy(() => import("./components/ChatView").then(m => ({ default: m.ChatView })));
 const BtwPanel = lazy(() => import("./components/BtwPanel").then(
   ({ BtwPanel: Panel }) => ({ default: Panel }),
 ));
@@ -372,6 +374,7 @@ export default function App() {
   const appearance = useTheme(engine);
   const { mode: theme, selectTheme } = appearance;
   const { boldText, setBoldText } = useBoldText();
+  const { collapseProcess, setCollapseProcess } = useCollapseProcess();
   const [space, setSpace] = useState<Space>(initialSpacesRef.current[initialEngineRef.current]);
   const spacesByEngineRef = useRef<Record<Engine, Space>>(initialSpacesRef.current);
   const [authed, setAuthed] = useState(false);
@@ -6093,6 +6096,7 @@ export default function App() {
             engine={engine}
             appearance={appearance}
             boldText={boldText} onBoldText={setBoldText}
+            collapseProcess={collapseProcess} onCollapseProcess={setCollapseProcess}
             notificationMode={notificationMode}
             notificationBinding={pushBinding.state}
             notificationAvailable={harmonyPush.available || typeof Notification !== "undefined"}
@@ -6273,8 +6277,9 @@ export default function App() {
             onSend={sendFirstMessage} /></Suspense>
         ) : (
           <>
+            <Suspense fallback={<div className="thread-frame" />}>
             <ChatView key={`${activeScopeKey}\u0000${focusedSid ?? ""}`}
-              sid={focusedSid} turns={historyView.turns}
+              sid={focusedSid} turns={historyView.turns} collapseProcess={collapseProcess}
               sessionLink={(nativeId) => {
                 const session = findMessageSession(nativeId);
                 return { title: relatedSessionTitle(session, nativeId), available: !!session };
@@ -6366,6 +6371,7 @@ export default function App() {
               onFork={!historyView.recovering && !archivedBrowse
                   && space === "code"
                 ? forkFromTurn : undefined} />
+            </Suspense>
 
             <Suspense fallback={((!archivedBrowse
                 && ((goalUi?.revealed && !completedGoalRetired)
@@ -6727,6 +6733,7 @@ export default function App() {
         {btwRendered && (<Suspense fallback={null}>
             <BtwPanel sid={activeBtwSid ?? undefined} rt={activeBtwSid ? state.runtimes[activeBtwSid] : undefined}
             engine={activeBtw?.engine ?? focusedEngine} opening={btwOpening}
+            collapseProcess={collapseProcess}
             focusRequested={btwFocusScope === btwScope}
             onFocusConsumed={consumeBtwFocus}
             chats={(activeBtwGroup?.chats ?? []).map((chat, index) => {

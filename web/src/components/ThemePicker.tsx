@@ -1,5 +1,5 @@
 import { type RefObject } from "react";
-import { EngineIcon } from "../icons";
+import { EngineIcon, Icon } from "../icons";
 import type { ThemeEngine } from "../themes";
 import { appearanceColors, colorContrast, isCustomPalette, type AppearanceColors } from "../appearance";
 import type { AppearanceController } from "../use-theme";
@@ -9,11 +9,14 @@ import { AppearanceFont } from "./AppearanceFont";
 import { AppearancePalette } from "./AppearancePalette";
 import "./ThemePicker.css";
 
-export default function ThemePicker({ engine, appearance, onClose, returnFocusRef }: {
+export default function ThemePicker({ engine, appearance, onClose, returnFocusRef,
+  collapseProcess, onCollapseProcess }: {
   engine: ThemeEngine;
   appearance: AppearanceController;
   onClose: () => void;
   returnFocusRef?: RefObject<HTMLElement | null>;
+  collapseProcess?: boolean;
+  onCollapseProcess?: (enabled: boolean) => void;
 }) {
   const { choice, mode, look, colors, selectTheme, updateLook, replaceLook } = appearance;
   const custom = isCustomPalette(engine, mode, look);
@@ -55,6 +58,13 @@ export default function ThemePicker({ engine, appearance, onClose, returnFocusRe
       </div>
       <p className="appearance-help">{custom ? "手动调色后，自动标记为自定义。" : "点击色块选色，也可输入 HEX 色值。调整即时预览。"}</p>
       {lowContrast && <p className="appearance-contrast" role="status">文字与背景较接近，建议拉开明暗差距，便于阅读。</p>}
+      {onCollapseProcess && <button type="button" className="header-menu-item" role="switch"
+        aria-label="默认收起思考过程" aria-checked={!!collapseProcess}
+        onClick={() => onCollapseProcess(!collapseProcess)}>
+        <Icon name="collapse" size={18} />
+        <span><b>默认收起思考过程</b></span>
+        <span className="header-menu-switch" aria-hidden="true" />
+      </button>}
     </div>
     <footer className="theme-picker-footer">
       <button type="button" className="appearance-reset" onClick={() => replaceLook({})}

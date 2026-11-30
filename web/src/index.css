@@ -422,6 +422,8 @@ body{
 :root[data-theme="dark"] .scroll-bottom-btn{ background:rgba(37,36,32,.72); }
 .scroll-bottom-btn:hover{ background:var(--accent-weak); color:var(--accent-ink); }
 .scroll-bottom-btn svg{ width:20px; height:20px; }
+.collapse-process-btn{ position:absolute; right:16px; bottom:16px; z-index:5; display:flex; align-items:center; gap:5px; min-height:34px; padding:0 12px; border-radius:999px; background:var(--surface); border:1px solid var(--border); box-shadow:var(--shadow); color:var(--dim); font-size:12px; white-space:nowrap; }
+.collapse-process-btn:hover{ background:var(--accent-weak); color:var(--accent-ink); }
 .turn{ margin-bottom:0; }
 .turn-continuation{ width:fit-content; max-width:100%; margin:2px 0 12px; padding:6px 11px; border:1px solid var(--accent-line); border-radius:999px; background:var(--accent-weak); color:var(--accent-ink); font-size:11px; line-height:1.5; }
 .ubub-wrap{ max-width:82%; margin-left:auto; display:flex; flex-direction:column; align-items:flex-end; gap:5px; margin-bottom:2px; }
@@ -2349,7 +2351,7 @@ html.panel-resizing,html.panel-resizing *{ cursor:col-resize !important; user-se
 }
 
 /* Palette surfaces stay tinted when scrolling controls float over the chat. */
-:root[data-palette]:not([data-palette="classic"]) .scroll-bottom-btn{ background:color-mix(in srgb,var(--surface) 92%,transparent); }
+:root[data-palette]:not([data-palette="classic"]) :is(.scroll-bottom-btn,.collapse-process-btn){ background:color-mix(in srgb,var(--surface) 92%,transparent); }
 :root[data-palette]:not([data-palette="classic"]) :focus-visible{ outline-color:var(--accent-ink); }
 
 .engine-brand-icon.dsh{display:inline-block;flex:none;background:currentColor;mask-size:contain;mask-repeat:no-repeat;mask-position:center}

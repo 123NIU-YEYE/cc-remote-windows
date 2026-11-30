@@ -1094,6 +1094,28 @@ try {
   assert.doesNotMatch(truncatedAnswerMarkup, /已处理/);
   assert.match(truncatedAnswerMarkup, /查看完整内容/,
     "truncated prose uses a content affordance instead of the process shell");
+
+  const preferenceBlocks = [
+    { kind: "text", message_id: "preference-thinking", channel: "thinking",
+      text: "先确认需求。", done: true },
+    { kind: "process", item_id: "preference-command", processKind: "command",
+      phase: "end", status: "succeeded", title: "检查", done: true },
+  ];
+  for (const collapseByDefault of [false, true]) {
+    const liveMarkup = renderToStaticMarkup(createElement(ProcessTimeline, {
+      blocks: [{ ...preferenceBlocks[1], phase: "start", status: "running", done: false }],
+      done: false, active: true, engine: "claude", collapseByDefault,
+    }));
+    assert.match(liveMarkup, /正在处理/);
+    assert.equal(/class="process-timeline"/.test(liveMarkup), !collapseByDefault,
+      "the collapse preference leaves a live turn only its progress line");
+    const openedMarkup = renderToStaticMarkup(createElement(ProcessTimeline, {
+      blocks: preferenceBlocks, done: true, engine: "claude", openOverride: true,
+      collapseByDefault,
+    }));
+    assert.equal(/<details class="process-reasoning" open=""/.test(openedMarkup),
+      !collapseByDefault, "Claude thinking in an opened timeline follows the preference");
+  }
 } finally {
   await harness.close();
 }

@@ -706,8 +706,9 @@ export function ProcessTimeline({ blocks, done, active, outcome, problem, durati
   onPreviewHistoryImage,
   externalPlanItemId,
   openOverride, onOpenChange, itemOpen, onItemOpenChange,
-  onInteractionStart, onInteractionEnd, onOpenAgent }: {
+  onInteractionStart, onInteractionEnd, onOpenAgent, collapseByDefault = false }: {
   blocks: Block[];
+  collapseByDefault?: boolean;
   done: boolean;
   /** Whether this process shell describes the turn's active live phase. */
   active?: boolean;
@@ -799,7 +800,7 @@ export function ProcessTimeline({ blocks, done, active, outcome, problem, durati
     && (!!outcome || !hasActiveProcess(foregroundItems));
   const processSettled = !processActive;
   const terminalOutcome = processSettled && done ? outcome : undefined;
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(!terminalComplete);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(!terminalComplete && !collapseByDefault);
   const open = openOverride ?? uncontrolledOpen;
   const [localDetailError, setLocalDetailError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -1005,7 +1006,7 @@ export function ProcessTimeline({ blocks, done, active, outcome, problem, durati
                 active={processActive} />
             : <TimelineItem key={row.block.kind === "text"
                 ? `text-${row.block.message_id}` : `process-${row.block.item_id}`}
-                block={row.block} expandThinking={engine === "claude"}
+                block={row.block} expandThinking={engine === "claude" && !collapseByDefault}
                 onOpenFile={onOpenFile}
                 imageAssets={imageAssets} onLoadImage={onLoadImage}
                 onAuthorizeImage={onAuthorizeImage}
