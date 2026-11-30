@@ -1409,6 +1409,12 @@ def _history_control_rows(
     return rows
 
 
+_HISTORY_CONTROL_KINDS = (
+    "model", "effort", "fast", "perm", "permission_profile",
+    "web_search", "collaboration_mode",
+)
+
+
 def _replace_history_control_rows(
     rows: list[dict] | tuple[dict, ...],
     controls: list[dict],
@@ -1422,14 +1428,14 @@ def _replace_history_control_rows(
     selected = {
         row.get("type"): dict(row)
         for row in rows
-        if row.get("type") in {"model", "effort"}
+        if row.get("type") in _HISTORY_CONTROL_KINDS
     }
     selected.update({row.get("type"): dict(row) for row in controls})
     return [
-        *(selected[kind] for kind in ("model", "effort")
+        *(selected[kind] for kind in _HISTORY_CONTROL_KINDS
           if kind in selected),
         *(dict(row) for row in rows
-          if row.get("type") not in {"model", "effort"}),
+          if row.get("type") not in _HISTORY_CONTROL_KINDS),
     ]
 
 
@@ -14856,7 +14862,8 @@ class WrapperMachine:
             if before is None:
                 cached_events = _replace_history_control_rows(
                     cached_events,
-                    _history_control_rows(sid, ctx),
+                    await self._codex_history_controls(sid, ctx)
+                    if is_codex_hist else _history_control_rows(sid, ctx),
                 )
             else:
                 # Older cache schemas could persist transcript control rows on
@@ -14864,7 +14871,7 @@ class WrapperMachine:
                 # match the fresh-build path, which never mutates live controls.
                 cached_events = [
                     row for row in cached_events
-                    if row.get("type") not in {"model", "effort"}
+                    if row.get("type") not in _HISTORY_CONTROL_KINDS
                 ]
             log.info(
                 "history index hit", session_id=sid,
@@ -15429,7 +15436,8 @@ class WrapperMachine:
             _session_model(ctx) if ctx is not None else None
         ) or mdl
         control_rows = (
-            _history_control_rows(
+            await self._codex_history_controls(sid, ctx)
+            if before is None and is_codex_hist else _history_control_rows(
                 sid,
                 ctx,
                 fallback_model=history_model,
@@ -15452,7 +15460,7 @@ class WrapperMachine:
                 _replace_history_control_rows(narrative, control_rows)
                 if before is None else [
                     row for row in narrative
-                    if row.get("type") not in {"model", "effort"}
+                    if row.get("type") not in _HISTORY_CONTROL_KINDS
                 ]
             )
             oldest_id = _tid(selected[0]) if selected else None
@@ -16168,6 +16176,55 @@ class WrapperMachine:
             self._codex_goal_recovery_misses.popitem(last=False)
         return {**recovery.users, **commands}
 
+    async def _codex_history_controls(
+        self, sid: str, ctx: Optional[SessionContext],
+    ) -> list[dict]:
+        """Read controls for a cold history view without resuming its engine.
+
+        A catalog contains new-thread defaults, never this thread's controls.
+        Prefer the resident authority, otherwise read only this account's native
+        rollout. Unknown fields remain unknown; do not borrow global settings.
+        """
+        if ctx is not None:
+            rows = _history_control_rows(sid, ctx)
+            events = [_codex_speed_event(getattr(ctx.sdk, "service_tier", None))]
+            approval = _session_permission_mode(ctx)
+            if approval in CODEX_PERMISSION_MODES:
+                events.append(Perm(mode=approval))
+            events.append(PermissionProfile(profile=_session_permission_profile(ctx)))
+        else:
+            profile, native_sid = self._codex_target(sid)
+            home = self._codex_home(profile)
+            settings = await asyncio.to_thread(
+                codex_session_settings, native_sid,
+                self.cfg.history_source_max_bytes,
+                **({} if home is None else {"codex_home": home}),
+            )
+            rows = []
+            events = []
+            model = settings.get("model")
+            if isinstance(model, str) and model:
+                events.append(Model(model=model))
+            effort = settings.get("effort")
+            if isinstance(effort, str) and effort:
+                events.append(Effort(effort=effort))
+            elif settings.get("effort_is_default") is True:
+                events.append(Effort(effort=MODEL_DEFAULT_EFFORT))
+            if "service_tier" in settings:
+                events.append(_codex_speed_event(settings["service_tier"]))
+            approval = settings.get("approval_policy")
+            if approval in CODEX_PERMISSION_MODES:
+                events.append(Perm(mode=approval))
+            if "permission_profile" in settings:
+                events.append(PermissionProfile(profile=settings["permission_profile"]))
+            mode = settings.get("collaboration_mode")
+            if mode in CODEX_COLLABORATION_MODES:
+                events.append(CollaborationMode(mode=mode))
+        for event in events:
+            event.sid = sid
+            rows.append(event.model_dump(mode="json"))
+        return rows
+
     async def _build_official_codex_history(self, sid: str, **kwargs) -> History:
         async with codex_history_rpc_scope():
             return await self._read_official_codex_history(sid, **kwargs)
@@ -16647,15 +16704,8 @@ class WrapperMachine:
                 turn["fileChanges"] = changes[turn["id"]]
 
         control_rows: list[dict] = []
-        if before is None and ctx is not None:
-            model = _session_model(ctx)
-            effort = _session_effort(ctx)
-            if model:
-                control_rows.append(
-                    Model(model=model, sid=sid).model_dump(mode="json"))
-            if effort:
-                control_rows.append(
-                    Effort(effort=effort, sid=sid).model_dump(mode="json"))
+        if before is None:
+            control_rows = await self._codex_history_controls(sid, ctx)
         history = History(
             session_id=sid,
             revision=revision,

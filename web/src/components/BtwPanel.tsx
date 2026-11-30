@@ -17,6 +17,7 @@ import { CommandSheet } from "./CommandSheet";
 import { Icon } from "../icons";
 import { SideChatIcon } from "./SideChatIcon";
 import { SpeedPicker } from "./SpeedPicker";
+import { OutputRate } from "./OutputRate";
 import { PanelTabs, type RightPanelView } from "./PanelTabs";
 import { NoticeStack } from "./NoticeStack";
 import type {
@@ -723,6 +724,7 @@ export function BtwPanel(p: Props) {
             onChange={(tier) => {
               if (!p.onSetServiceTier(tier)) flash("速度设置暂未发送，请稍后重试。");
             }} />}
+          {p.engine === "claude" && <OutputRate turns={p.rt?.turns ?? []} readings={p.rt?.turnUsage} />}
         </div>
       </div>
       {dragOver && <div className="drop-overlay drop-overlay-btw" aria-hidden="true">

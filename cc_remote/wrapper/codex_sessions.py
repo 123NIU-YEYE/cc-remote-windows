@@ -1196,8 +1196,10 @@ def codex_session_settings(
                     effort = payload.get(effort_key)
                     if isinstance(effort, str) and effort:
                         out["effort"] = effort[:64]
+                        out.pop("effort_is_default", None)
                     elif effort is None:
                         out.pop("effort", None)
+                        out["effort_is_default"] = True
 
                 approval = payload.get("approval_policy")
                 if (isinstance(approval, str)

@@ -61,6 +61,9 @@ import {
 import { PendingImageAttachments } from "./PendingImageAttachments";
 import { QueuedQueryChip } from "./QueuedQueryChip";
 import { UsageMeter } from "./UsageMeter";
+const OutputRate = lazy(() => import("./OutputRate").then(m => ({ default: m.OutputRate })));
+import type { Turn } from "../domain/conversation";
+import type { TurnUsageReadings } from "../turn-usage";
 const SpeedPicker = lazy(() => import("./SpeedPicker").then(m => ({ default: m.SpeedPicker })));
 import { PasteCards } from "./PasteCards";
 import { uuid } from "../util";
@@ -107,6 +110,9 @@ interface Props {
   webSearch: "cached" | "live" | null;
   collaborationMode: CollaborationModeName;
   serviceTier?: string | null;
+  turns?: Turn[];
+  turnUsage?: TurnUsageReadings;
+  settingsLoading?: boolean;
   control?: SessionControl | null;
   // A native `claude`/`codex` in the terminal owns this session and is appending to
   // its transcript. We mirror it live but must NOT write: a cc session has a single
@@ -801,6 +807,7 @@ export function Composer(p: Props) {
       || { id: p.model, name: p.model, ds: "", ic: "cpu" })
     : null;
   const effortName = effortNameForDisplay(p.effort);
+  const unknownControl = p.settingsLoading ? "读取中" : "未公开";
   const perm = p.perm
     ? (PERMS_E.find((x) => x.id === p.perm)
       || { id: p.perm, name: p.perm, short: p.perm, ds: "", ic: "shield" })
@@ -808,7 +815,7 @@ export function Composer(p: Props) {
   const permissionProfileName = permissionProfileLabel(
     p.permissionProfile, p.permissionProfiles);
   const modeLabel = p.engine === "codex"
-    ? (permissionProfileName ?? perm?.short ?? "环境读取中")
+    ? (permissionProfileName ?? perm?.short ?? (p.settingsLoading ? "环境读取中" : "选择环境"))
     : (perm?.short ?? "Mode loading");
   const stateZh: Record<State, string> = { idle: "空闲", running: "运行中", interrupting: "打断中", draining: "收尾中" };
   const modeCls = perm?.id === "plan" ? " plan"
@@ -1005,14 +1012,15 @@ export function Composer(p: Props) {
                 <div className="work-settings-pop" ref={ctxWrapRef}>
                   <button type="button" onClick={() => { p.onRequestModels?.(); setSheetKind("models"); }}
                     disabled={locked}>
-                    <span>模型</span><b>{model?.name ?? "读取中"}</b>
+                    <span>模型</span><b>{model?.name ?? unknownControl}</b>
                   </button>
                   <button type="button" onClick={() => setSheetKind("efforts")}
                     disabled={locked}>
-                    <span>思考强度</span><b>{effortName ?? "读取中"}</b>
+                    <span>思考强度</span><b>{effortName ?? unknownControl}</b>
                   </button>
                   {p.engine === "codex" && (
                     <Suspense fallback={null}><SpeedPicker row model={p.model} catalog={p.catalog}
+                      loading={p.settingsLoading}
                       scopeKey={p.draftKey} value={p.serviceTier}
                       disabled={locked || !p.onSetServiceTier}
                       onRefresh={p.onRequestModels}
@@ -1045,6 +1053,9 @@ export function Composer(p: Props) {
                   )}
                 </div>
               </details>
+              {p.engine === "claude" && <Suspense fallback={null}>
+                <OutputRate turns={p.turns ?? []} readings={p.turnUsage} />
+              </Suspense>}
               <span className={`work-run-state ${p.state}`}><i />{
                 p.state === "idle" ? "可以继续" : p.state === "running" ? "正在工作" : stateZh[p.state]
               }</span>
@@ -1091,12 +1102,12 @@ export function Composer(p: Props) {
               disabled={locked}
               title={deferredClaudeControls
                 ? `Remote 接管后模型：${model?.name ?? "读取中"}；不是${externalClaudeOwner}当前模型`
-                : "选择模型"}>{model?.name ?? "模型读取中"}</button>
+                : "选择模型"}>{model?.name ?? `模型${unknownControl}`}</button>
             <button className="hint-ctl" onClick={() => setSheetKind("efforts")}
               disabled={locked}
               title={deferredClaudeControls
                 ? `Remote 接管后思考强度：${effortName ?? "读取中"}；不是${externalClaudeOwner}当前强度`
-                : "思考强度"}>{effortName ?? "强度读取中"}</button>
+                : "思考强度"}>{effortName ?? `强度${unknownControl}`}</button>
             {p.engine === "codex" && p.collaborationMode === "plan" && (
               <button
                 className="hint-ctl collaboration-chip plan"
@@ -1108,11 +1119,15 @@ export function Composer(p: Props) {
             )}
             {p.engine === "codex" && (
               <Suspense fallback={null}><SpeedPicker model={p.model} catalog={p.catalog}
+                loading={p.settingsLoading}
                 scopeKey={p.draftKey} value={p.serviceTier}
                 disabled={locked || !p.onSetServiceTier}
                 onRefresh={p.onRequestModels}
                 onChange={(tier) => p.onSetServiceTier?.(tier)} /></Suspense>
             )}
+            {p.engine === "claude" && <Suspense fallback={null}>
+              <OutputRate turns={p.turns ?? []} readings={p.turnUsage} />
+            </Suspense>}
             {(p.engine === "codex" || p.engine === "claude") && (
               <UsageMeter
                 engine={p.engine}

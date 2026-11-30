@@ -1286,9 +1286,17 @@ export default function App() {
   }
   const planProgressSource = planProgress?.source ?? null;
   const capabilityCwd = focusedSession?.cwd || currentCwd;
-  const requestFocusedModels = () => wsRef.current?.sendGetModels(
-    focusedEngine, focusedEngine === "claude" && space === "code" ? capabilityCwd : undefined,
-    focusedCodexProfileId, focusedClaudeProfileId);
+  const requestFocusedModels = () => {
+    wsRef.current?.sendGetModels(
+      focusedEngine, focusedEngine === "claude" && space === "code" ? capabilityCwd : undefined,
+      focusedCodexProfileId, focusedClaudeProfileId);
+    // Catalog reads only describe new-thread defaults. Refresh the actual
+    // session projection too when a control readout is still unavailable.
+    if (focusedSid && focusedEngine === "codex"
+        && (!rt.model || !rt.effort || rt.serviceTier == null)) {
+      requestHistory(focusedSid, null, 4);
+    }
+  };
   const focusedComposerDraftKey = composerDraftKey(
     machineId, space, focusedEngine, focusedSid ?? "",
   );
@@ -6505,6 +6513,9 @@ export default function App() {
           webSearch={rt.webSearch}
           collaborationMode={rt.collaborationMode}
           serviceTier={rt.serviceTier}
+          turns={rt.turns}
+          turnUsage={rt.turnUsage}
+          settingsLoading={rt.loading}
           control={rt.control}
           external={rt.external}
           takeoverPending={rt.takeoverPending}

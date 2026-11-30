@@ -8,6 +8,7 @@ export interface SpeedPickerProps {
   catalog?: Catalog;
   value: string | null | undefined;
   disabled?: boolean;
+  loading?: boolean;
   newSession?: boolean;
   row?: boolean;
   scopeKey?: string;
@@ -20,7 +21,8 @@ export function SpeedPicker(p: SpeedPickerProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const options = p.catalog?.codex?.find((model) => model.id === p.model)?.service_tiers ?? [];
   const selected = p.value == null ? null : normalizeSpeed(p.value);
-  const label = speedLabel(selected, options);
+  const label = selected == null && p.loading === false
+    ? "档位未公开" : speedLabel(selected, options);
   const close = useCallback(() => setOpen(false), []);
   useEffect(() => { setOpen(false); }, [p.scopeKey, p.model, p.disabled]);
   return <>
